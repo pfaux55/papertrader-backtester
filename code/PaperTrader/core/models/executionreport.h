@@ -1,5 +1,4 @@
-#ifndef EXECUTIONREPORT_H
-#define EXECUTIONREPORT_H
+#pragma once
 #include <QString>
 
 struct ExecutionReport {
@@ -8,4 +7,4 @@ struct ExecutionReport {
     double fillPx{};
     double fillQty{};
 };
-#endif // EXECUTIONREPORT_H
+

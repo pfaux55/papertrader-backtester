@@ -1,5 +1,4 @@
-#ifndef POSITION_H
-#define POSITION_H
+#pragma once
 #include <QString>
 
 struct Position {
@@ -11,4 +10,3 @@ struct Position {
     double lastPrice{};
     double shortCollateral{}; // Proceeds held when the position is short
 };
-#endif // POSITION_H
