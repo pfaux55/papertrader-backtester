@@ -10,6 +10,7 @@ DEFINES += FINNHUB_KEY=\\\"YOUR_FINNHUB_KEY_HERE\\\"
 # -------------------------------------------------------
 # --- Source files ---
 SOURCES += \
+    core/executionsimulator.cpp \
     main.cpp \
     core/papertraderapp.cpp \
     core/marketdataprovider.cpp \
@@ -24,6 +25,7 @@ SOURCES += \
 
 # --- Header files ---
 HEADERS += \
+    core/executionsimulator.h \
     core/papertraderapp.h \
     core/marketdataprovider.h \
     core/chartmanager.h \

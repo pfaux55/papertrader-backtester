@@ -127,4 +127,3 @@ void MarketDataProvider::startBinanceFeed(const QString &symbol,
 
 
 
-

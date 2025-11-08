@@ -6,6 +6,7 @@
 #include "ordermanager.h"
 #include "portfoliomanager.h"
 #include "storagemanager.h"
+#include "executionsimulator.h"
 
 Q_DECLARE_LOGGING_CATEGORY(lcApp)
 
@@ -21,6 +22,7 @@ public:
     void stopFeed();
 
     MarketDataProvider *dataProvider() const { return m_dataProvider; }
+    ChartManager       *chartManager() const { return m_chartManager; }
     OrderManager       *orderManager() const { return m_orderManager; }
     PortfolioManager   *portfolioManager() const { return m_portfolioManager; }
     StorageManager     *storageManager() const { return m_storageManager; }
@@ -31,4 +33,5 @@ private:
     OrderManager       *m_orderManager = nullptr;
     PortfolioManager   *m_portfolioManager = nullptr;
     StorageManager     *m_storageManager = nullptr;
+    ExecutionSimulator *m_executionSimulator = nullptr;
 };

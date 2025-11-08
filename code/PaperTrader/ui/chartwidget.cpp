@@ -139,8 +139,8 @@ void ChartWidget::drawCandles(QPainter &p, const QRect &area,
         const double yL = priceToY(c.low,   minP, area, yScale, yOffset);
 
         const QColor color = (c.close >= c.open)
-                ? QColor(0, 214, 143)
-                : QColor(252, 79, 112);
+                                 ? QColor(0, 214, 143)
+                                 : QColor(252, 79, 112);
 
         p.setPen(QPen(color, 1));
         const int midX = x + m_candleWidth / 2;
@@ -266,7 +266,7 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
         p.drawLine(area.left(), static_cast<int>(y), area.right(), static_cast<int>(y));
 
         QRect labelRect(area.right() + 8, static_cast<int>(y) - 10,
-                         m_chartMargins.right() - 12, 20);
+                        m_chartMargins.right() - 12, 20);
         p.setPen(QColor(200, 210, 230));
         p.drawText(labelRect, Qt::AlignRight | Qt::AlignVCenter,
                    QString::number(level, 'f', priceStep < 1.0 ? 4 : 2));
