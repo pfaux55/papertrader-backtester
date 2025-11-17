@@ -20,11 +20,54 @@
 #include <QAbstractAnimation>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QStandardItemModel>
 
 #include <algorithm>
 #include <functional>
 
 namespace {
+
+struct IntervalOption {
+    const char *label;
+    const char *code;
+    bool supportsSynthetic;
+    bool supportsBinance;
+};
+
+const IntervalOption kIntervalOptions[] = {
+    {"1s",  "1s",  true,  true },
+    {"1m",  "1m",  true,  true },
+    {"3m",  "3m",  true,  true },
+    {"5m",  "5m",  true,  true },
+    {"15m", "15m", true,  true },
+    {"30m", "30m", true,  true },
+    {"1h",  "1h",  true,  true },
+    {"2h",  "2h",  true,  true },
+    {"4h",  "4h",  true,  true },
+    {"1d",  "1d",  true,  true },
+    {"1w",  "1w",  true,  true }
+};
+
+struct HistoryOption {
+    const char *label;
+    int bars;
+};
+
+const HistoryOption kHistoryOptions[] = {
+    {"50 bars", 50},
+    {"100 bars", 100},
+    {"250 bars", 250},
+    {"500 bars", 500},
+    {"1000 bars", 1000}
+};
+
+MarketDataProvider::FeedMode feedModeFromIndex(int index)
+{
+    return (index == 1)
+               ? MarketDataProvider::FeedMode::Binance
+               : MarketDataProvider::FeedMode::Synthetic;
+}
+
 void animateSplitterSizes(QSplitter *splitter,
                           const QList<int> &startSizes,
                           const QList<int> &targetSizes,
@@ -115,6 +158,12 @@ void MainWindow::setupUi()
     m_feedSelector = new QComboBox(this);
     m_feedSelector->addItems({"Synthetic", "Binance"});
 
+    m_intervalSelector = new QComboBox(this);
+    populateIntervalSelector();
+
+    m_historySelector = new QComboBox(this);
+    populateHistorySelector();
+
     m_symbolEdit = new QLineEdit(this);
     m_symbolEdit->setPlaceholderText("Symbol (e.g. btcusdt)");
 
@@ -125,6 +174,10 @@ void MainWindow::setupUi()
 
     toolbarLayout->addWidget(new QLabel("Feed:", this));
     toolbarLayout->addWidget(m_feedSelector);
+    toolbarLayout->addWidget(new QLabel("Interval:", this));
+    toolbarLayout->addWidget(m_intervalSelector);
+    toolbarLayout->addWidget(new QLabel("History:", this));
+    toolbarLayout->addWidget(m_historySelector);
     toolbarLayout->addWidget(new QLabel("Symbol:", this));
     toolbarLayout->addWidget(m_symbolEdit, 1);
     toolbarLayout->addWidget(m_startButton);
@@ -263,6 +316,7 @@ void MainWindow::setupUi()
     resize(1280, 720);
     statusBar()->setVisible(false);
 
+    updateIntervalOptionsForMode(feedModeFromIndex(m_feedSelector->currentIndex()));
     applyTheme(m_theme);
 }
 
@@ -449,10 +503,179 @@ void MainWindow::buildPortfolioPanel(QFrame *panel)
     layout->addLayout(footer);
 }
 
+void MainWindow::populateIntervalSelector()
+{
+    if (!m_intervalSelector)
+        return;
+
+    m_intervalSelector->clear();
+    m_intervalSelector->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    int index = 0;
+    for (const IntervalOption &opt : kIntervalOptions) {
+        const QString label = QString::fromLatin1(opt.label);
+        const QString code = QString::fromLatin1(opt.code);
+        m_intervalSelector->addItem(label);
+        m_intervalSelector->setItemData(index, code, Qt::UserRole);
+        m_intervalSelector->setItemData(index, opt.supportsSynthetic, Qt::UserRole + 1);
+        m_intervalSelector->setItemData(index, opt.supportsBinance, Qt::UserRole + 2);
+        ++index;
+    }
+    if (m_intervalSelector->count() > 0)
+        m_intervalSelector->setCurrentIndex(0);
+}
+
+void MainWindow::updateIntervalOptionsForMode(MarketDataProvider::FeedMode mode)
+{
+    if (!m_intervalSelector)
+        return;
+
+    auto *model = qobject_cast<QStandardItemModel *>(m_intervalSelector->model());
+    if (model) {
+        for (int i = 0; i < model->rowCount(); ++i) {
+            const bool enabled = intervalSupportedAtIndex(i, mode);
+            if (QStandardItem *item = model->item(i))
+                item->setEnabled(enabled);
+        }
+    }
+
+    const QString current = selectedIntervalCode();
+    if (!intervalSupportedForMode(current, mode)) {
+        for (int i = 0; i < m_intervalSelector->count(); ++i) {
+            if (intervalSupportedAtIndex(i, mode)) {
+                const QSignalBlocker blocker(m_intervalSelector);
+                m_intervalSelector->setCurrentIndex(i);
+                break;
+            }
+        }
+        applySelectedInterval(false);
+    }
+}
+
+void MainWindow::populateHistorySelector()
+{
+    if (!m_historySelector)
+        return;
+
+    m_historySelector->clear();
+    int index = 0;
+    for (const HistoryOption &opt : kHistoryOptions) {
+        m_historySelector->addItem(QString::fromLatin1(opt.label));
+        m_historySelector->setItemData(index, opt.bars, Qt::UserRole);
+        ++index;
+    }
+    if (m_historySelector->count() > 0)
+        m_historySelector->setCurrentIndex(2); // Default to ~250 bars
+}
+
+bool MainWindow::intervalSupportedAtIndex(int index, MarketDataProvider::FeedMode mode) const
+{
+    if (!m_intervalSelector)
+        return false;
+    const int role = (mode == MarketDataProvider::FeedMode::Synthetic)
+                         ? Qt::UserRole + 1
+                         : Qt::UserRole + 2;
+    return m_intervalSelector->itemData(index, role).toBool();
+}
+
+bool MainWindow::intervalSupportedForMode(const QString &code,
+                                          MarketDataProvider::FeedMode mode) const
+{
+    if (!m_intervalSelector)
+        return false;
+    const QString target = code.trimmed().toLower();
+    for (int i = 0; i < m_intervalSelector->count(); ++i) {
+        const QString value = m_intervalSelector->itemData(i, Qt::UserRole).toString().toLower();
+        if (value == target)
+            return intervalSupportedAtIndex(i, mode);
+    }
+    return false;
+}
+
+QString MainWindow::selectedIntervalCode() const
+{
+    if (!m_intervalSelector)
+        return QString();
+    QString code = m_intervalSelector->currentData(Qt::UserRole).toString();
+    return code.isEmpty() ? QStringLiteral("1s") : code;
+}
+
+void MainWindow::setIntervalSelection(const QString &code)
+{
+    if (!m_intervalSelector)
+        return;
+    const QString target = code.trimmed().toLower();
+    for (int i = 0; i < m_intervalSelector->count(); ++i) {
+        const QString value = m_intervalSelector->itemData(i, Qt::UserRole).toString().toLower();
+        if (value == target) {
+            m_intervalSelector->setCurrentIndex(i);
+            return;
+        }
+    }
+    if (m_intervalSelector->count() > 0)
+        m_intervalSelector->setCurrentIndex(0);
+}
+
+int MainWindow::selectedHistoryDepth() const
+{
+    if (!m_historySelector)
+        return 250;
+    const int value = m_historySelector->currentData(Qt::UserRole).toInt();
+    return value > 0 ? value : 250;
+}
+
+void MainWindow::setHistorySelection(int depth)
+{
+    if (!m_historySelector)
+        return;
+    for (int i = 0; i < m_historySelector->count(); ++i) {
+        if (m_historySelector->itemData(i, Qt::UserRole).toInt() == depth) {
+            m_historySelector->setCurrentIndex(i);
+            return;
+        }
+    }
+}
+
+void MainWindow::applyHistoryDepth(bool restartFeed)
+{
+    const int depth = selectedHistoryDepth();
+    if (m_chartController)
+        m_chartController->setHistoryDepth(depth);
+    if (restartFeed)
+        restartActiveFeed();
+}
+
+void MainWindow::restartActiveFeed()
+{
+    if (!m_feedRunning || !m_chartController)
+        return;
+    QString symbol = m_chartController->lastSymbol();
+    if (symbol.isEmpty() && m_symbolEdit)
+        symbol = m_symbolEdit->text().trimmed();
+    if (symbol.isEmpty())
+        return;
+    m_chartController->startFeed(symbol);
+}
+
+void MainWindow::applySelectedInterval(bool restartFeed)
+{
+    const QString interval = selectedIntervalCode();
+    if (interval.isEmpty())
+        return;
+    if (m_chartController)
+        m_chartController->setCandleInterval(interval);
+
+    if (restartFeed)
+        restartActiveFeed();
+}
+
 void MainWindow::setupConnections()
 {
     connect(m_feedSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::onFeedModeChanged);
+    connect(m_intervalSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onIntervalChanged);
+    connect(m_historySelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onHistoryDepthChanged);
 
     connect(m_startButton, &QPushButton::clicked, this, &MainWindow::onStartFeed);
     connect(m_stopButton, &QPushButton::clicked, this, &MainWindow::onStopFeed);
@@ -516,6 +739,7 @@ void MainWindow::setupConnections()
                     m_lastSymbol = symbol;
                     m_lastPrice = 0.0;
                     m_lastQuote = {};
+                    m_feedRunning = true;
                     m_lastQuote.symbol = symbol;
                     setWindowTitle(QString("PaperTrader - %1 (%2)")
                                        .arg(symbol)
@@ -528,6 +752,7 @@ void MainWindow::setupConnections()
                     m_lastSymbol.clear();
                     m_lastPrice = 0.0;
                     m_lastQuote = {};
+                    m_feedRunning = false;
                     m_statusLabel->setText("🔴 Disconnected");
                     setWindowTitle("PaperTrader - Market Feed Viewer");
                 });
@@ -549,13 +774,22 @@ void MainWindow::setupConnections()
 
 void MainWindow::onFeedModeChanged(int index)
 {
-    if (!m_chartController)
-        return;
+    const auto mode = feedModeFromIndex(index);
+    if (m_chartController)
+        m_chartController->setFeedMode(mode);
+    updateIntervalOptionsForMode(mode);
+    persistSettings();
+}
 
-    const auto mode = (index == 1)
-                          ? MarketDataProvider::FeedMode::Binance
-                          : MarketDataProvider::FeedMode::Synthetic;
-    m_chartController->setFeedMode(mode);
+void MainWindow::onIntervalChanged(int)
+{
+    applySelectedInterval(m_feedRunning);
+    persistSettings();
+}
+
+void MainWindow::onHistoryDepthChanged(int)
+{
+    applyHistoryDepth(m_feedRunning);
     persistSettings();
 }
 
@@ -1188,6 +1422,8 @@ void MainWindow::loadStateFromStorage()
 {
     QString symbolPreference;
     int feedIndex = m_feedSelector->currentIndex();
+    QString intervalPreference = selectedIntervalCode();
+    int historyPreference = selectedHistoryDepth();
 
     if (m_chartController) {
         m_watchlist = m_chartController->loadWatchlist();
@@ -1198,6 +1434,8 @@ void MainWindow::loadStateFromStorage()
         const QJsonObject settings = m_chartController->loadSettings();
         symbolPreference = settings.value("lastSymbol").toString();
         feedIndex = settings.value("feedMode").toInt(feedIndex);
+        intervalPreference = settings.value("interval").toString(intervalPreference);
+        historyPreference = settings.value("historyDepth").toInt(historyPreference);
     } else {
         m_watchlist = {"BTCUSDT", "ETHUSDT", "EURUSD"};
     }
@@ -1207,6 +1445,23 @@ void MainWindow::loadStateFromStorage()
     }
 
     m_symbolEdit->setText(symbolPreference);
+
+    if (!intervalPreference.isEmpty() && m_intervalSelector) {
+        const QSignalBlocker blocker(m_intervalSelector);
+        setIntervalSelection(intervalPreference);
+    } else if (!intervalPreference.isEmpty()) {
+        setIntervalSelection(intervalPreference);
+    }
+    applySelectedInterval(false);
+
+    if (m_historySelector) {
+        const QSignalBlocker blocker(m_historySelector);
+        setHistorySelection(historyPreference);
+    } else {
+        setHistorySelection(historyPreference);
+    }
+    applyHistoryDepth(false);
+
     m_feedSelector->setCurrentIndex(feedIndex);
     onFeedModeChanged(feedIndex);
 
@@ -1250,5 +1505,7 @@ void MainWindow::persistSettings()
     QJsonObject settings;
     settings.insert("lastSymbol", m_symbolEdit->text().trimmed());
     settings.insert("feedMode", m_feedSelector->currentIndex());
+    settings.insert("interval", selectedIntervalCode());
+    settings.insert("historyDepth", selectedHistoryDepth());
     m_chartController->saveSettings(settings);
 }

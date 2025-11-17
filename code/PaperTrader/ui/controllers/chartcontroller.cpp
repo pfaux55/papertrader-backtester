@@ -30,6 +30,18 @@ void ChartController::setFeedMode(MarketDataProvider::FeedMode mode)
         m_chartManager->setFeedMode(mode);
 }
 
+void ChartController::setCandleInterval(const QString &interval)
+{
+    if (m_chartManager)
+        m_chartManager->setCandleInterval(interval);
+}
+
+void ChartController::setHistoryDepth(int depth)
+{
+    if (m_chartManager)
+        m_chartManager->setHistoryDepth(depth);
+}
+
 bool ChartController::startFeed(const QString &symbol)
 {
     if (!m_chartManager)

@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QLabel>
 #include "chartwidget.h"
+#include "core/marketdataprovider.h"
 #include "core/ordermanager.h"
 #include "core/models/order.h"
 #include "core/models/position.h"
@@ -34,6 +35,8 @@ private slots:
     void onStartFeed();
     void onStopFeed();
     void onFeedModeChanged(int index);
+    void onIntervalChanged(int index);
+    void onHistoryDepthChanged(int index);
     void onWatchlistToggled(bool expanded);
     void onAddWatchlistSymbol();
     void onWatchlistSymbolActivated(QListWidgetItem *item);
@@ -55,6 +58,8 @@ private:
 
     // Toolbar widgets
     QComboBox  *m_feedSelector;
+    QComboBox  *m_intervalSelector;
+    QComboBox  *m_historySelector;
     QLineEdit  *m_symbolEdit;
     QPushButton *m_startButton;
     QPushButton *m_stopButton;
@@ -111,6 +116,7 @@ private:
     Quote  m_lastQuote;
     QString m_lastSymbol;
     int m_quantityPrecision = 6;
+    bool m_feedRunning = false;
 
     int m_savedWatchlistWidth = 260;
     int m_savedOrderWidth = 260;
@@ -124,6 +130,18 @@ private:
     void buildWatchlistPanel(QFrame *panel);
     void buildOrderPanel(QFrame *panel);
     void buildPortfolioPanel(QFrame *panel);
+    void populateIntervalSelector();
+    void updateIntervalOptionsForMode(MarketDataProvider::FeedMode mode);
+    bool intervalSupportedAtIndex(int index, MarketDataProvider::FeedMode mode) const;
+    bool intervalSupportedForMode(const QString &code, MarketDataProvider::FeedMode mode) const;
+    QString selectedIntervalCode() const;
+    void setIntervalSelection(const QString &code);
+    void applySelectedInterval(bool restartFeed);
+    void populateHistorySelector();
+    int selectedHistoryDepth() const;
+    void setHistorySelection(int depth);
+    void applyHistoryDepth(bool restartFeed);
+    void restartActiveFeed();
     void populateWatchlist(const QString &selectSymbol = QString());
     void persistWatchlist();
     void persistSettings();

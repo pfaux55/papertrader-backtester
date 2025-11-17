@@ -16,6 +16,16 @@ public:
     {
         return m_chartManager ? m_chartManager->feedMode() : m_mode;
     }
+    void setCandleInterval(const QString &interval);
+    QString candleInterval() const
+    {
+        return m_chartManager ? m_chartManager->candleInterval() : QString();
+    }
+    void setHistoryDepth(int depth);
+    int historyDepth() const
+    {
+        return m_chartManager ? m_chartManager->historyDepth() : 0;
+    }
 
     bool startFeed(const QString &symbol);
     void stopFeed();

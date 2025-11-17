@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QMetaType>
+#include <algorithm>
 
 #include "storagemanager.h"
 
@@ -33,6 +34,22 @@ void ChartManager::setFeedMode(MarketDataProvider::FeedMode mode)
     m_mode = mode;
 }
 
+void ChartManager::setCandleInterval(const QString &interval)
+{
+    const QString normalized = interval.trimmed().toLower();
+    if (normalized.isEmpty() || normalized == m_interval)
+        return;
+    m_interval = normalized;
+}
+
+void ChartManager::setHistoryDepth(int depth)
+{
+    const int clamped = std::clamp(depth, 10, 1000);
+    if (clamped == m_historyDepth)
+        return;
+    m_historyDepth = clamped;
+}
+
 bool ChartManager::startFeed(const QString &symbol)
 {
     if (!m_provider)
@@ -42,17 +59,19 @@ bool ChartManager::startFeed(const QString &symbol)
     if (trimmed.isEmpty())
         return false;
 
-    m_provider->stopFeed();
-    m_provider->startFeed(m_mode, trimmed);
-    attachProvider(m_provider);
-
     m_lastSymbol = trimmed.toUpper();
     m_lastQuote = {};
     m_lastQuote.symbol = m_lastSymbol;
     m_lastQuote.timestamp = QDateTime::currentDateTimeUtc();
+
+    m_provider->stopFeed();
+    attachProvider(m_provider);
+
     emit feedStarted(m_lastSymbol, m_mode);
     emit quoteUpdated(m_lastQuote);
     emit lastPriceChanged(m_lastSymbol, m_lastQuote.last);
+
+    m_provider->startFeed(m_mode, trimmed, m_interval, m_historyDepth);
     return true;
 }
 

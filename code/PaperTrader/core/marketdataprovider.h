@@ -2,6 +2,7 @@
 #include <QObject>
 #include <QTimer>
 #include <QWebSocket>
+#include <QNetworkAccessManager>
 #include <QLoggingCategory>
 #include "models/candle.h"
 
@@ -22,7 +23,10 @@ public:
     explicit MarketDataProvider(QObject *parent = nullptr);
 
     // Unified public feed entrypoint
-    void startFeed(FeedMode mode, const QString &symbol = QString());
+    void startFeed(FeedMode mode,
+                   const QString &symbol = QString(),
+                   const QString &interval = QString(),
+                   int historyDepth = 250);
     void stopFeed();
 
 signals:
@@ -31,16 +35,26 @@ signals:
 
 private:
     // ---- Synthetic feed ----
-    void startSyntheticFeed();
+    void startSyntheticFeed(const QString &interval);
+    void emitSyntheticHistory(const QString &symbol,
+                              const QString &interval,
+                              int limit);
     QTimer m_timer;
     double m_lastPrice = 20000.0;
 
     // ---- Binance feed ----
     void startBinanceFeed(const QString &symbol = "btcusdt",
-                          const QString &interval = "1s");
+                          const QString &interval = "1m");
+    void fetchBinanceHistory(const QString &symbol,
+                             const QString &interval,
+                             int limit);
     QWebSocket m_socket;
+    QNetworkAccessManager m_network;
     bool m_binanceActive = false;
     bool m_connected = false;
+    int m_requestedHistory = 0;
+    QString m_activeSymbol;
+    QString m_activeInterval;
 
     FeedMode m_currentMode = FeedMode::Synthetic;
 };

@@ -21,6 +21,10 @@ public:
 
     void setFeedMode(MarketDataProvider::FeedMode mode);
     MarketDataProvider::FeedMode feedMode() const { return m_mode; }
+    void setCandleInterval(const QString &interval);
+    QString candleInterval() const { return m_interval; }
+    void setHistoryDepth(int depth);
+    int historyDepth() const { return m_historyDepth; }
 
     bool startFeed(const QString &symbol);
     void stopFeed();
@@ -52,6 +56,8 @@ private:
     MarketDataProvider *m_provider = nullptr;
     StorageManager     *m_storage = nullptr;
     MarketDataProvider::FeedMode m_mode = MarketDataProvider::FeedMode::Synthetic;
+    QString m_interval = QStringLiteral("1s");
+    int m_historyDepth = 250;
     QString m_lastSymbol;
     Quote   m_lastQuote;
 };

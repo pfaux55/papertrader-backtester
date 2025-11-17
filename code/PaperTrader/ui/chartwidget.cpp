@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QResizeEvent>
 #include <QWheelEvent>
+#include <QDateTime>
 #include <algorithm>
 #include <limits>
 #include <cmath>
@@ -282,6 +283,35 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
     const int pxPitch = pitch();
     const int baseX = area.left();
 
+    QDateTime firstTs;
+    QDateTime lastTs;
+    for (int i = startIdx; i < endIdx; ++i) {
+        const QDateTime ts = m_candles[i].timestamp;
+        if (!ts.isValid())
+            continue;
+        if (!firstTs.isValid())
+            firstTs = ts;
+        lastTs = ts;
+    }
+    const qint64 spanSeconds = (firstTs.isValid() && lastTs.isValid())
+                                   ? std::max<qint64>(1, firstTs.secsTo(lastTs))
+                                   : 0;
+    auto formatTimestamp = [spanSeconds](const QDateTime &utc) -> QString {
+        if (!utc.isValid())
+            return QString();
+        const QDateTime local = utc.toLocalTime();
+        if (spanSeconds < 3600) {
+            return local.toString("hh:mm:ss");
+        } else if (spanSeconds < 86400) {
+            return local.toString("hh:mm");
+        } else if (spanSeconds < 86400 * 7) {
+            return local.toString("MMM d hh:mm");
+        } else if (spanSeconds < 86400 * 30) {
+            return local.toString("MMM d");
+        }
+        return local.toString("MMM d, yyyy");
+    };
+
     for (int i = startIdx; i < endIdx; i += step) {
         const double rel = static_cast<double>(i) - m_viewStart;
         const int x = baseX + static_cast<int>(rel * pxPitch);
@@ -292,15 +322,12 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
         p.drawLine(x, area.top(), x, area.bottom());
 
         const Candle &c = m_candles[i];
-        QString text;
-        if (c.timestamp.isValid()) {
-            text = c.timestamp.toLocalTime().toString("hh:mm:ss");
-        }
+        QString text = formatTimestamp(c.timestamp);
         if (text.isEmpty()) {
             text = QString::number(i);
         }
 
-        QRect textRect(x - 50, area.bottom() + 8, 100, m_chartMargins.bottom() - 16);
+        QRect textRect(x - 60, area.bottom() + 8, 120, m_chartMargins.bottom() - 16);
         p.setPen(QColor(200, 210, 230));
         p.drawText(textRect, Qt::AlignHCenter | Qt::AlignTop, text);
     }
