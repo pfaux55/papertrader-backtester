@@ -998,6 +998,10 @@ QString MainWindow::errorCodeToMessage(const QString &code) const
 void MainWindow::applyTheme(Theme theme)
 {
     m_theme = theme;
+    if (m_chart) {
+        m_chart->setTheme(theme == Theme::Light ? ChartWidget::Theme::Light
+                                                : ChartWidget::Theme::Dark);
+    }
     if (m_themeToggle) {
         const QSignalBlocker blocker(m_themeToggle);
         const bool light = theme == Theme::Light;

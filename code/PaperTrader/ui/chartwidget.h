@@ -13,6 +13,8 @@ public:
     explicit ChartWidget(QWidget *parent = nullptr);
     void appendCandle(const Candle &c);
     void clearCandles();
+    enum class Theme { Dark, Light };
+    void setTheme(Theme theme);
 
 
 protected:
@@ -36,6 +38,7 @@ private:
     bool m_panning = false;
     bool m_followTail = true;
     QMargins m_chartMargins{60, 20, 80, 40};
+    Theme m_theme = Theme::Dark;
 
     int total() const { return static_cast<int>(m_candles.size()); }
     int pitch() const { return std::max(1, m_candleWidth + m_spacing); }
