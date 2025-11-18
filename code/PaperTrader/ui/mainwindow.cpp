@@ -32,20 +32,21 @@ struct IntervalOption {
     const char *code;
     bool supportsSynthetic;
     bool supportsBinance;
+    bool supportsStocks;
 };
 
 const IntervalOption kIntervalOptions[] = {
-    {"1s",  "1s",  true,  true },
-    {"1m",  "1m",  true,  true },
-    {"3m",  "3m",  true,  true },
-    {"5m",  "5m",  true,  true },
-    {"15m", "15m", true,  true },
-    {"30m", "30m", true,  true },
-    {"1h",  "1h",  true,  true },
-    {"2h",  "2h",  true,  true },
-    {"4h",  "4h",  true,  true },
-    {"1d",  "1d",  true,  true },
-    {"1w",  "1w",  true,  true }
+    {"1s",  "1s",  true,  true,  false },
+    {"1m",  "1m",  true,  true,  true  },
+    {"3m",  "3m",  true,  true,  false },
+    {"5m",  "5m",  true,  true,  true  },
+    {"15m", "15m", true,  true,  true  },
+    {"30m", "30m", true,  true,  true  },
+    {"1h",  "1h",  true,  true,  true  },
+    {"2h",  "2h",  true,  true,  false },
+    {"4h",  "4h",  true,  true,  false },
+    {"1d",  "1d",  true,  true,  true  },
+    {"1w",  "1w",  true,  true,  true  }
 };
 
 struct HistoryOption {
@@ -63,9 +64,14 @@ const HistoryOption kHistoryOptions[] = {
 
 MarketDataProvider::FeedMode feedModeFromIndex(int index)
 {
-    return (index == 1)
-               ? MarketDataProvider::FeedMode::Binance
-               : MarketDataProvider::FeedMode::Synthetic;
+    switch (index) {
+    case 1:
+        return MarketDataProvider::FeedMode::Binance;
+    case 2:
+        return MarketDataProvider::FeedMode::Stocks;
+    default:
+        return MarketDataProvider::FeedMode::Synthetic;
+    }
 }
 
 void animateSplitterSizes(QSplitter *splitter,
@@ -156,7 +162,7 @@ void MainWindow::setupUi()
     toolbarLayout->setSpacing(10);
 
     m_feedSelector = new QComboBox(this);
-    m_feedSelector->addItems({"Synthetic", "Binance"});
+    m_feedSelector->addItems({"Synthetic", "Binance", "Stocks (Yahoo)"});
 
     m_intervalSelector = new QComboBox(this);
     populateIntervalSelector();
@@ -165,7 +171,7 @@ void MainWindow::setupUi()
     populateHistorySelector();
 
     m_symbolEdit = new QLineEdit(this);
-    m_symbolEdit->setPlaceholderText("Symbol (e.g. btcusdt)");
+    updateSymbolPlaceholder(MarketDataProvider::FeedMode::Synthetic);
 
     m_startButton = new QPushButton("Start Feed", this);
     m_stopButton  = new QPushButton("Stop Feed", this);
@@ -518,6 +524,7 @@ void MainWindow::populateIntervalSelector()
         m_intervalSelector->setItemData(index, code, Qt::UserRole);
         m_intervalSelector->setItemData(index, opt.supportsSynthetic, Qt::UserRole + 1);
         m_intervalSelector->setItemData(index, opt.supportsBinance, Qt::UserRole + 2);
+        m_intervalSelector->setItemData(index, opt.supportsStocks, Qt::UserRole + 3);
         ++index;
     }
     if (m_intervalSelector->count() > 0)
@@ -571,9 +578,19 @@ bool MainWindow::intervalSupportedAtIndex(int index, MarketDataProvider::FeedMod
 {
     if (!m_intervalSelector)
         return false;
-    const int role = (mode == MarketDataProvider::FeedMode::Synthetic)
-                         ? Qt::UserRole + 1
-                         : Qt::UserRole + 2;
+    int role = Qt::UserRole + 1;
+    switch (mode) {
+    case MarketDataProvider::FeedMode::Binance:
+        role = Qt::UserRole + 2;
+        break;
+    case MarketDataProvider::FeedMode::Stocks:
+        role = Qt::UserRole + 3;
+        break;
+    case MarketDataProvider::FeedMode::Synthetic:
+    default:
+        role = Qt::UserRole + 1;
+        break;
+    }
     return m_intervalSelector->itemData(index, role).toBool();
 }
 
@@ -778,6 +795,7 @@ void MainWindow::onFeedModeChanged(int index)
     if (m_chartController)
         m_chartController->setFeedMode(mode);
     updateIntervalOptionsForMode(mode);
+    updateSymbolPlaceholder(mode);
     persistSettings();
 }
 
@@ -796,8 +814,9 @@ void MainWindow::onHistoryDepthChanged(int)
 void MainWindow::onStartFeed()
 {
     QString symbol = m_symbolEdit->text().trimmed();
+    const auto mode = feedModeFromIndex(m_feedSelector->currentIndex());
     if (symbol.isEmpty()) {
-        symbol = QStringLiteral("btcusdt");
+        symbol = defaultSymbolForMode(mode);
         m_symbolEdit->setText(symbol);
     }
 
@@ -864,7 +883,7 @@ void MainWindow::onWatchlistSymbolActivated(QListWidgetItem *item)
     if (!item)
         return;
     const QString symbol = item->text();
-    m_symbolEdit->setText(symbol.toLower());
+    m_symbolEdit->setText(symbol);
     persistSettings();
 }
 
@@ -920,6 +939,40 @@ void MainWindow::updateToggleButtonState(QToolButton *button, bool active)
     button->style()->unpolish(button);
     button->style()->polish(button);
     button->update();
+}
+
+void MainWindow::updateSymbolPlaceholder(MarketDataProvider::FeedMode mode)
+{
+    if (!m_symbolEdit)
+        return;
+
+    QString placeholder;
+    switch (mode) {
+    case MarketDataProvider::FeedMode::Binance:
+        placeholder = tr("Symbol (e.g. BTCUSDT)");
+        break;
+    case MarketDataProvider::FeedMode::Stocks:
+        placeholder = tr("Symbol (e.g. AAPL)");
+        break;
+    case MarketDataProvider::FeedMode::Synthetic:
+    default:
+        placeholder = tr("Symbol (any text)");
+        break;
+    }
+    m_symbolEdit->setPlaceholderText(placeholder);
+}
+
+QString MainWindow::defaultSymbolForMode(MarketDataProvider::FeedMode mode) const
+{
+    switch (mode) {
+    case MarketDataProvider::FeedMode::Binance:
+        return QStringLiteral("btcusdt");
+    case MarketDataProvider::FeedMode::Stocks:
+        return QStringLiteral("AAPL");
+    case MarketDataProvider::FeedMode::Synthetic:
+    default:
+        return QStringLiteral("btcusdt");
+    }
 }
 
 QString MainWindow::errorCodeToMessage(const QString &code) const
@@ -1428,7 +1481,7 @@ void MainWindow::loadStateFromStorage()
     if (m_chartController) {
         m_watchlist = m_chartController->loadWatchlist();
         if (m_watchlist.isEmpty()) {
-            m_watchlist = {"BTCUSDT", "ETHUSDT", "EURUSD"};
+            m_watchlist = {"BTCUSDT", "ETHUSDT", "AAPL", "MSFT", "TSLA", "EURUSD"};
         }
 
         const QJsonObject settings = m_chartController->loadSettings();
@@ -1437,11 +1490,14 @@ void MainWindow::loadStateFromStorage()
         intervalPreference = settings.value("interval").toString(intervalPreference);
         historyPreference = settings.value("historyDepth").toInt(historyPreference);
     } else {
-        m_watchlist = {"BTCUSDT", "ETHUSDT", "EURUSD"};
+        m_watchlist = {"BTCUSDT", "ETHUSDT", "AAPL", "MSFT", "TSLA", "EURUSD"};
     }
 
+    const int maxFeedIndex = m_feedSelector ? std::max(0, m_feedSelector->count() - 1) : 0;
+    feedIndex = std::clamp(feedIndex, 0, maxFeedIndex);
+
     if (symbolPreference.isEmpty()) {
-        symbolPreference = QStringLiteral("btcusdt");
+        symbolPreference = defaultSymbolForMode(feedModeFromIndex(feedIndex));
     }
 
     m_symbolEdit->setText(symbolPreference);
@@ -1462,7 +1518,10 @@ void MainWindow::loadStateFromStorage()
     }
     applyHistoryDepth(false);
 
-    m_feedSelector->setCurrentIndex(feedIndex);
+    {
+        const QSignalBlocker blocker(m_feedSelector);
+        m_feedSelector->setCurrentIndex(feedIndex);
+    }
     onFeedModeChanged(feedIndex);
 
     populateWatchlist(symbolPreference.toUpper());
