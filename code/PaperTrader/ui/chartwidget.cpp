@@ -13,11 +13,53 @@
 
 Q_LOGGING_CATEGORY(lcChart, "chart")
 
+namespace {
+struct ChartColors {
+    QColor emptyBackground;
+    QColor gradientTop;
+    QColor gradientBottom;
+    QColor gridLine;
+    QColor axisBorder;
+    QColor axisText;
+};
+
+ChartColors colorsForTheme(ChartWidget::Theme theme)
+{
+    if (theme == ChartWidget::Theme::Light) {
+        return {
+            QColor("#f5f6fa"),
+            QColor("#ffffff"),
+            QColor("#e3e9f7"),
+            QColor(27, 35, 50, 35),
+            QColor(27, 35, 50, 60),
+            QColor(27, 35, 50)
+        };
+    }
+
+    return {
+        QColor("#111319"),
+        QColor("#10131b"),
+        QColor("#07090f"),
+        QColor(255, 255, 255, 30),
+        QColor(255, 255, 255, 40),
+        QColor(200, 210, 230)
+    };
+}
+} // namespace
+
 ChartWidget::ChartWidget(QWidget *parent)
     : QWidget(parent)
 {
     setMinimumHeight(300);
     setMouseTracking(true);
+}
+
+void ChartWidget::setTheme(Theme theme)
+{
+    if (m_theme == theme)
+        return;
+    m_theme = theme;
+    update();
 }
 
 void ChartWidget::appendCandle(const Candle &c)
@@ -55,15 +97,16 @@ bool ChartWidget::latestVisible() const
 void ChartWidget::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
+    const ChartColors palette = colorsForTheme(m_theme);
 
     if (m_candles.isEmpty()) {
-        p.fillRect(rect(), QColor("#111319"));
+        p.fillRect(rect(), palette.emptyBackground);
         return;
     }
 
     QLinearGradient grad(rect().topLeft(), rect().bottomLeft());
-    grad.setColorAt(0.0, QColor("#10131b"));
-    grad.setColorAt(1.0, QColor("#07090f"));
+    grad.setColorAt(0.0, palette.gradientTop);
+    grad.setColorAt(1.0, palette.gradientBottom);
     p.fillRect(rect(), grad);
 
     refreshVisibleFromWidth();
@@ -244,6 +287,7 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
     Q_UNUSED(maxPrice);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, false);
+    const ChartColors palette = colorsForTheme(m_theme);
 
     const double visibleMin = minPrice - (yOffset / yScale);
     const double visibleMax = minPrice + ((area.height() - yOffset) / yScale);
@@ -252,7 +296,7 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
     const double priceStep = niceStep(priceSpan / 6.0);
     const double firstLevel = std::floor(visibleMin / priceStep) * priceStep;
 
-    QPen gridPen(QColor(255, 255, 255, 30));
+    QPen gridPen(palette.gridLine);
     gridPen.setStyle(Qt::DashLine);
     p.setPen(gridPen);
 
@@ -268,13 +312,13 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
 
         QRect labelRect(area.right() + 8, static_cast<int>(y) - 10,
                         m_chartMargins.right() - 12, 20);
-        p.setPen(QColor(200, 210, 230));
+        p.setPen(palette.axisText);
         p.drawText(labelRect, Qt::AlignRight | Qt::AlignVCenter,
                    QString::number(level, 'f', priceStep < 1.0 ? 4 : 2));
     }
 
     // chart border
-    p.setPen(QColor(255, 255, 255, 40));
+    p.setPen(palette.axisBorder);
     p.drawRect(area);
 
     // time axis
@@ -318,7 +362,7 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
         if (x < area.left() || x > area.right())
             continue;
 
-        p.setPen(QColor(255, 255, 255, 30));
+        p.setPen(palette.gridLine);
         p.drawLine(x, area.top(), x, area.bottom());
 
         const Candle &c = m_candles[i];
@@ -328,7 +372,7 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
         }
 
         QRect textRect(x - 60, area.bottom() + 8, 120, m_chartMargins.bottom() - 16);
-        p.setPen(QColor(200, 210, 230));
+        p.setPen(palette.axisText);
         p.drawText(textRect, Qt::AlignHCenter | Qt::AlignTop, text);
     }
 

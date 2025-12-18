@@ -1,6 +1,7 @@
 #include "marketdataprovider.h"
 #include <algorithm>
 #include <limits>
+#include <cmath>
 #include <QRandomGenerator>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -18,6 +19,8 @@ Q_LOGGING_CATEGORY(lcMarket, "market")
 
 namespace {
 
+int intervalToMilliseconds(const QString &interval);
+
 const QSet<QString> kBinanceIntervals = {
     QStringLiteral("1s"), QStringLiteral("5s"), QStringLiteral("15s"), QStringLiteral("30s"),
     QStringLiteral("1m"), QStringLiteral("3m"),
@@ -27,18 +30,54 @@ const QSet<QString> kBinanceIntervals = {
     QStringLiteral("1d"), QStringLiteral("3d"), QStringLiteral("1w")
 };
 
+const QSet<QString> kStockIntervals = {
+    QStringLiteral("1m"), QStringLiteral("2m"),
+    QStringLiteral("5m"), QStringLiteral("15m"),
+    QStringLiteral("30m"), QStringLiteral("1h"),
+    QStringLiteral("1d"), QStringLiteral("1w")
+};
+
+QString yahooIntervalCode(const QString &interval)
+{
+    if (interval == QLatin1String("1w"))
+        return QStringLiteral("1wk");
+    return interval;
+}
+
+QString yahooRangeForRequest(const QString &interval, int limit)
+{
+    const qint64 ms = static_cast<qint64>(intervalToMilliseconds(interval));
+    const qint64 minutes = (ms / 60000) * std::max(1, limit);
+    const qint64 dayMinutes = 24 * 60;
+
+    if (minutes <= dayMinutes) return QStringLiteral("1d");
+    if (minutes <= 5 * dayMinutes) return QStringLiteral("5d");
+    if (minutes <= 30 * dayMinutes) return QStringLiteral("1mo");
+    if (minutes <= 90 * dayMinutes) return QStringLiteral("3mo");
+    if (minutes <= 180 * dayMinutes) return QStringLiteral("6mo");
+    if (minutes <= 365 * dayMinutes) return QStringLiteral("1y");
+    if (minutes <= 2 * 365 * dayMinutes) return QStringLiteral("2y");
+    if (minutes <= 5 * 365 * dayMinutes) return QStringLiteral("5y");
+    return QStringLiteral("10y");
+}
+
 QString normalizeInterval(MarketDataProvider::FeedMode mode,
                           const QString &rawInterval)
 {
     QString interval = rawInterval.trimmed().toLower();
     if (interval.isEmpty()) {
-        return mode == MarketDataProvider::FeedMode::Synthetic
-                   ? QStringLiteral("1s")
-                   : QStringLiteral("1m");
+        if (mode == MarketDataProvider::FeedMode::Synthetic)
+            return QStringLiteral("1s");
+        return QStringLiteral("1m");
     }
 
     if (mode == MarketDataProvider::FeedMode::Binance
         && !kBinanceIntervals.contains(interval)) {
+        return QStringLiteral("1m");
+    }
+
+    if (mode == MarketDataProvider::FeedMode::Stocks
+        && !kStockIntervals.contains(interval)) {
         return QStringLiteral("1m");
     }
 
@@ -97,9 +136,18 @@ void MarketDataProvider::startFeed(FeedMode mode,
     m_requestedHistory = std::clamp(historyDepth, 0, 1000);
     QString requestedSymbol = symbol;
     if (requestedSymbol.isEmpty()) {
-        requestedSymbol = (mode == FeedMode::Binance)
-                              ? QStringLiteral("btcusdt")
-                              : QStringLiteral("TEST");
+        switch (mode) {
+        case FeedMode::Binance:
+            requestedSymbol = QStringLiteral("btcusdt");
+            break;
+        case FeedMode::Stocks:
+            requestedSymbol = QStringLiteral("AAPL");
+            break;
+        case FeedMode::Synthetic:
+        default:
+            requestedSymbol = QStringLiteral("TEST");
+            break;
+        }
     }
     m_activeSymbol = requestedSymbol.toUpper();
     m_activeInterval = normalizedInterval;
@@ -117,6 +165,14 @@ void MarketDataProvider::startFeed(FeedMode mode,
         break;
     }
 
+    case FeedMode::Stocks: {
+        const QString symUpper = requestedSymbol.toUpper();
+        m_lastStockTimestamp = 0;
+        fetchYahooHistory(symUpper, normalizedInterval, m_requestedHistory);
+        startYahooFeed(symUpper, normalizedInterval);
+        break;
+    }
+
     }
 }
 
@@ -131,6 +187,11 @@ void MarketDataProvider::stopFeed()
         m_socket.close();
         m_binanceActive = false;
     }
+
+    if (m_stockTimer.isActive())
+        m_stockTimer.stop();
+    m_stockActive = false;
+    m_lastStockTimestamp = 0;
 
     // Normalize connection state: emit once if we were connected
     if (m_connected) {
@@ -273,4 +334,181 @@ void MarketDataProvider::fetchBinanceHistory(const QString &symbol,
             emit newCandle(c);
         }
     });
+}
+
+void MarketDataProvider::startYahooFeed(const QString &symbol,
+                                        const QString &interval)
+{
+    QObject::disconnect(&m_stockTimer, nullptr, this, nullptr);
+    m_stockTimer.stop();
+
+    const int pollMs = std::clamp(intervalToMilliseconds(interval) / 2, 5000, 60000);
+    QObject::connect(&m_stockTimer, &QTimer::timeout,
+                     this, [this]() {
+                         fetchYahooIncremental(m_activeSymbol, m_activeInterval, 2);
+                     });
+    m_stockTimer.start(pollMs);
+    m_stockActive = true;
+    qCInfo(lcMarket) << "Yahoo Finance feed scheduled for" << symbol
+                     << "every" << pollMs << "ms";
+
+    fetchYahooIncremental(m_activeSymbol, m_activeInterval, 2);
+}
+
+void MarketDataProvider::fetchYahooHistory(const QString &symbol,
+                                           const QString &interval,
+                                           int limit)
+{
+    if (limit <= 0)
+        return;
+
+    const int clampedLimit = std::clamp(limit, 1, 1200);
+    const QString range = yahooRangeForRequest(interval, clampedLimit);
+
+    QUrl url(QStringLiteral("https://query1.finance.yahoo.com/v8/finance/chart/%1")
+                 .arg(symbol));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("interval"), yahooIntervalCode(interval));
+    query.addQueryItem(QStringLiteral("range"), range);
+    query.addQueryItem(QStringLiteral("includePrePost"), QStringLiteral("false"));
+    query.addQueryItem(QStringLiteral("corsDomain"), QStringLiteral("finance.yahoo.com"));
+    url.setQuery(query);
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("PaperTrader/1.0 (+cs3307-papertrader)"));
+
+    auto *reply = m_network.get(request);
+    QObject::connect(reply, &QNetworkReply::finished,
+                     this, [this, reply, symbol, clampedLimit]() {
+                         processYahooResponse(reply, symbol, clampedLimit, true);
+                     });
+}
+
+void MarketDataProvider::fetchYahooIncremental(const QString &symbol,
+                                               const QString &interval,
+                                               int bars)
+{
+    if (symbol.isEmpty() || interval.isEmpty())
+        return;
+
+    const int clampedBars = std::clamp(bars, 1, 20);
+    const QString range = yahooRangeForRequest(interval,
+                                               std::max(clampedBars, 30));
+
+    QUrl url(QStringLiteral("https://query1.finance.yahoo.com/v8/finance/chart/%1")
+                 .arg(symbol));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("interval"), yahooIntervalCode(interval));
+    query.addQueryItem(QStringLiteral("range"), range);
+    query.addQueryItem(QStringLiteral("includePrePost"), QStringLiteral("false"));
+    query.addQueryItem(QStringLiteral("corsDomain"), QStringLiteral("finance.yahoo.com"));
+    url.setQuery(query);
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("PaperTrader/1.0 (+cs3307-papertrader)"));
+
+    auto *reply = m_network.get(request);
+    QObject::connect(reply, &QNetworkReply::finished,
+                     this, [this, reply, symbol, clampedBars]() {
+                         processYahooResponse(reply, symbol, clampedBars, false);
+                     });
+}
+
+void MarketDataProvider::processYahooResponse(QNetworkReply *reply,
+                                              const QString &symbol,
+                                              int limit,
+                                              bool forceEmit)
+{
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+        qCWarning(lcMarket) << "Yahoo Finance request failed for" << symbol
+                            << reply->errorString();
+        if (m_currentMode == FeedMode::Stocks && m_stockActive) {
+            m_connected = false;
+            emit connectionStateChanged(false);
+        }
+        return;
+    }
+
+    const QByteArray payload = reply->readAll();
+    const QJsonDocument doc = QJsonDocument::fromJson(payload);
+    if (!doc.isObject())
+        return;
+
+    const QJsonObject chart = doc.object().value(QStringLiteral("chart")).toObject();
+    const QJsonArray results = chart.value(QStringLiteral("result")).toArray();
+    if (results.isEmpty())
+        return;
+    const QJsonObject result = results.first().toObject();
+    const QJsonArray timestamps = result.value(QStringLiteral("timestamp")).toArray();
+    if (timestamps.isEmpty())
+        return;
+
+    const QJsonObject indicators = result.value(QStringLiteral("indicators")).toObject();
+    const QJsonArray quoteArr = indicators.value(QStringLiteral("quote")).toArray();
+    if (quoteArr.isEmpty())
+        return;
+    const QJsonObject quote = quoteArr.first().toObject();
+    const QJsonArray opens = quote.value(QStringLiteral("open")).toArray();
+    const QJsonArray highs = quote.value(QStringLiteral("high")).toArray();
+    const QJsonArray lows = quote.value(QStringLiteral("low")).toArray();
+    const QJsonArray closes = quote.value(QStringLiteral("close")).toArray();
+    const QJsonArray volumes = quote.value(QStringLiteral("volume")).toArray();
+
+    const int total = timestamps.size();
+    if (total <= 0)
+        return;
+
+    const int startIndex = limit > 0 ? std::max(0, total - limit) : 0;
+    bool emitted = false;
+    for (int i = startIndex; i < total; ++i) {
+        if (i >= opens.size() || i >= highs.size()
+            || i >= lows.size() || i >= closes.size()
+            || i >= volumes.size()) {
+            continue;
+        }
+
+        const qint64 ts = static_cast<qint64>(timestamps.at(i).toVariant().toLongLong());
+        if (ts <= 0)
+            continue;
+
+        const qint64 ms = ts * 1000LL;
+        if (!forceEmit && ms <= m_lastStockTimestamp)
+            continue;
+
+        const QJsonValue openVal = opens.at(i);
+        const QJsonValue highVal = highs.at(i);
+        const QJsonValue lowVal = lows.at(i);
+        const QJsonValue closeVal = closes.at(i);
+        const QJsonValue volVal = volumes.at(i);
+        if (openVal.isNull() || highVal.isNull()
+            || lowVal.isNull() || closeVal.isNull()) {
+            continue;
+        }
+
+        Candle c;
+        c.symbol = symbol.toUpper();
+        c.timestamp = QDateTime::fromMSecsSinceEpoch(ms, Qt::UTC);
+        c.open = openVal.toDouble();
+        c.high = highVal.toDouble();
+        c.low = lowVal.toDouble();
+        c.close = closeVal.toDouble();
+        c.volume = volVal.isNull() ? 0.0 : volVal.toDouble();
+
+        if (std::isnan(c.open) || std::isnan(c.high)
+            || std::isnan(c.low) || std::isnan(c.close)) {
+            continue;
+        }
+
+        m_lastStockTimestamp = ms;
+        emit newCandle(c);
+        emitted = true;
+    }
+
+    if (emitted && m_currentMode == FeedMode::Stocks && !m_connected) {
+        m_connected = true;
+        emit connectionStateChanged(true);
+    }
 }

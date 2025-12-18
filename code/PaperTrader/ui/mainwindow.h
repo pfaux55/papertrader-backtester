@@ -156,4 +156,6 @@ private:
     QString errorCodeToMessage(const QString &code) const;
     void applyTheme(Theme theme);
     QString styleSheetForTheme(Theme theme) const;
+    void updateSymbolPlaceholder(MarketDataProvider::FeedMode mode);
+    QString defaultSymbolForMode(MarketDataProvider::FeedMode mode) const;
 };
