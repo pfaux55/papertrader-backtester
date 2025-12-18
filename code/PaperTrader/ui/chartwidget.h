@@ -13,8 +13,18 @@ public:
     explicit ChartWidget(QWidget *parent = nullptr);
     void appendCandle(const Candle &c);
     void clearCandles();
+    void setCandles(const QVector<Candle> &candles);
     enum class Theme { Dark, Light };
     void setTheme(Theme theme);
+    struct TradeMarker {
+        int index = -1;
+        double price = 0.0;
+        bool isBuy = true;
+        QString label;
+        double quantity = 0.0;
+        double pnl = 0.0;
+    };
+    void setTradeMarkers(const QVector<TradeMarker> &markers);
 
 
 protected:
@@ -27,6 +37,7 @@ protected:
 
 private:
     QVector<Candle> m_candles;
+    QVector<TradeMarker> m_markers;
     double m_scale = 1.0;
     int m_candleWidth = 6;
     int m_spacing = 2;
@@ -54,6 +65,10 @@ private:
                          int startIdx, int endIdx,
                          double minPrice, double maxPrice,
                          double yScale, double yOffset);
+    void drawTradeMarkers(QPainter &p, const QRect &area,
+                          int startIdx, int endIdx,
+                          double minPrice, double yScale,
+                          double yOffset);
     double priceToY(double price, double minPrice,
                     const QRect &area, double yScale, double yOffset) const;
     double niceStep(double rawStep) const;

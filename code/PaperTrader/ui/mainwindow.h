@@ -13,6 +13,8 @@
 #include "core/models/quote.h"
 #include "controllers/chartcontroller.h"
 #include "controllers/tradingcontroller.h"
+#include "controllers/backtestcontroller.h"
+#include "core/backtestmanager.h"
 
 class QListWidget;
 class QListWidgetItem;
@@ -22,12 +24,16 @@ class QFrame;
 class QIntValidator;
 class QDoubleValidator;
 class QSplitter;
+class QStackedWidget;
+class QDateEdit;
+class QSpinBox;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(ChartController *chartController,
                         TradingController *tradingController,
+                        BacktestController *backtestController,
                         QWidget *parent = nullptr);
     ~MainWindow();
 
@@ -52,6 +58,10 @@ private slots:
     void onPortfolioToggled(bool expanded);
     void onOrderRejected(const QString &symbol, const QString &errorCode, double rejectedQuantity);
     void onThemeToggled(bool checked);
+    void onModeChanged(bool backtestMode);
+    void onRunBacktest();
+    void onResetBacktest();
+    void handleBacktestFinished(const BacktestResult &result);
 
 private:
     ChartWidget *m_chart;
@@ -102,6 +112,7 @@ private:
 
     ChartController   *m_chartController = nullptr;
     TradingController *m_tradingController = nullptr;
+    BacktestController *m_backtestController = nullptr;
 
     QSplitter *m_horizontalSplit = nullptr;
     QSplitter *m_verticalSplit = nullptr;
@@ -110,6 +121,13 @@ private:
     QWidget   *m_watchlistPanelWidget = nullptr;
     QWidget   *m_topAreaWidget = nullptr;
     QWidget   *m_portfolioPanelWidget = nullptr;
+    QStackedWidget *m_orderModeStack = nullptr;
+    QWidget   *m_tradeTicketPage = nullptr;
+    QWidget   *m_backtestPage = nullptr;
+    QStackedWidget *m_ordersStack = nullptr;
+    QStackedWidget *m_portfolioStack = nullptr;
+    QTableWidget *m_tradesTable = nullptr;
+    QWidget   *m_backtestSummaryWidget = nullptr;
 
     QStringList m_watchlist;
     double m_lastPrice = 0.0;
@@ -124,6 +142,10 @@ private:
 
     enum class Theme { Dark, Light };
     Theme m_theme = Theme::Dark;
+    enum class UIMode { Trade, Backtest };
+    UIMode m_mode = UIMode::Trade;
+    QPushButton *m_tradeModeButton = nullptr;
+    QPushButton *m_backtestModeButton = nullptr;
 
     void setupUi();
     void setupConnections();
@@ -158,4 +180,31 @@ private:
     QString styleSheetForTheme(Theme theme) const;
     void updateSymbolPlaceholder(MarketDataProvider::FeedMode mode);
     QString defaultSymbolForMode(MarketDataProvider::FeedMode mode) const;
+    void buildBacktestPanel(QWidget *panel);
+    MarketDataProvider::FeedMode dataSourceFromIndex(int index) const;
+    void applyMode(UIMode mode);
+    void updateToolbarState();
+    BacktestConfig collectBacktestConfig() const;
+    void showBacktestResult(const BacktestResult &result);
+    void refreshTradesTable(const QList<CompletedTrade> &trades);
+    void clearBacktestUi();
+    QVector<ChartWidget::TradeMarker> markersForTrades(const QVector<Candle> &candles,
+                                                       const QList<CompletedTrade> &trades) const;
+
+    QComboBox   *m_btDataSourceCombo = nullptr;
+    QDateEdit   *m_btStartDateEdit = nullptr;
+    QDateEdit   *m_btEndDateEdit = nullptr;
+    QLineEdit   *m_btInitialCapitalEdit = nullptr;
+    QLineEdit   *m_btRiskEdit = nullptr;
+    QComboBox   *m_btStrategyCombo = nullptr;
+    QSpinBox    *m_btFastSpin = nullptr;
+    QSpinBox    *m_btSlowSpin = nullptr;
+    QPushButton *m_btRunButton = nullptr;
+    QPushButton *m_btResetButton = nullptr;
+    QLabel      *m_btInitialValueLabel = nullptr;
+    QLabel      *m_btFinalEquityLabel = nullptr;
+    QLabel      *m_btNetPnlLabel = nullptr;
+    QLabel      *m_btDrawdownLabel = nullptr;
+    QLabel      *m_btWinRateLabel = nullptr;
+    QLabel      *m_btTradeCountLabel = nullptr;
 };

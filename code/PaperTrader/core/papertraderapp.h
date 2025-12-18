@@ -7,8 +7,11 @@
 #include "portfoliomanager.h"
 #include "storagemanager.h"
 #include "executionsimulator.h"
+#include "backtestmanager.h"
 
 Q_DECLARE_LOGGING_CATEGORY(lcApp)
+
+enum class TradingMode { Live, Backtest };
 
 class PaperTraderApp : public QObject {
     Q_OBJECT
@@ -26,6 +29,10 @@ public:
     OrderManager       *orderManager() const { return m_orderManager; }
     PortfolioManager   *portfolioManager() const { return m_portfolioManager; }
     StorageManager     *storageManager() const { return m_storageManager; }
+    BacktestManager    *backtestManager() const { return m_backtestManager; }
+
+    void setTradingMode(TradingMode mode);
+    TradingMode tradingMode() const { return m_mode; }
 
 private:
     MarketDataProvider *m_dataProvider = nullptr;
@@ -34,4 +41,6 @@ private:
     PortfolioManager   *m_portfolioManager = nullptr;
     StorageManager     *m_storageManager = nullptr;
     ExecutionSimulator *m_executionSimulator = nullptr;
+    BacktestManager    *m_backtestManager = nullptr;
+    TradingMode m_mode = TradingMode::Live;
 };

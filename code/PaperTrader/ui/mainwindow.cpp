@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "core/papertraderapp.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -12,6 +13,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QDoubleValidator>
+#include <QDate>
 #include <QLocale>
 #include <QJsonObject>
 #include <QItemSelectionModel>
@@ -21,9 +23,14 @@
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QStandardItemModel>
+#include <QStackedWidget>
+#include <QDateEdit>
+#include <QSpinBox>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 
 namespace {
 
@@ -128,11 +135,13 @@ void animateSplitterSizes(QSplitter *splitter,
 
 MainWindow::MainWindow(ChartController *chartController,
                        TradingController *tradingController,
+                       BacktestController *backtestController,
                        QWidget *parent)
     : QMainWindow(parent),
     m_chart(new ChartWidget(this)),
     m_chartController(chartController),
-    m_tradingController(tradingController)
+    m_tradingController(tradingController),
+    m_backtestController(backtestController)
 {
     setupUi();
     setupConnections();
@@ -189,6 +198,22 @@ void MainWindow::setupUi()
     toolbarLayout->addWidget(m_startButton);
     toolbarLayout->addWidget(m_stopButton);
     toolbarLayout->addWidget(m_statusLabel);
+    toolbarLayout->addStretch(1);
+
+    QLabel *modeLabel = new QLabel(tr("Mode:"), this);
+    toolbarLayout->addWidget(modeLabel);
+    QWidget *modeSwitch = new QWidget(this);
+    QHBoxLayout *modeLayout = new QHBoxLayout(modeSwitch);
+    modeLayout->setContentsMargins(0, 0, 0, 0);
+    modeLayout->setSpacing(4);
+    m_tradeModeButton = new QPushButton(tr("Trade"), this);
+    m_backtestModeButton = new QPushButton(tr("Backtest"), this);
+    m_tradeModeButton->setCheckable(true);
+    m_backtestModeButton->setCheckable(true);
+    m_tradeModeButton->setChecked(true);
+    modeLayout->addWidget(m_tradeModeButton);
+    modeLayout->addWidget(m_backtestModeButton);
+    toolbarLayout->addWidget(modeSwitch);
 
     m_themeToggle = new QToolButton(this);
     m_themeToggle->setObjectName("themeToggle");
@@ -324,6 +349,7 @@ void MainWindow::setupUi()
 
     updateIntervalOptionsForMode(feedModeFromIndex(m_feedSelector->currentIndex()));
     applyTheme(m_theme);
+    updateToolbarState();
 }
 
 void MainWindow::buildWatchlistPanel(QFrame *panel)
@@ -388,6 +414,12 @@ void MainWindow::buildOrderPanel(QFrame *panel)
     containerLayout->setContentsMargins(0, 0, 0, 0);
     containerLayout->setSpacing(10);
 
+    m_orderModeStack = new QStackedWidget(m_orderContainer);
+    m_tradeTicketPage = new QWidget(m_orderModeStack);
+    QVBoxLayout *tradeLayout = new QVBoxLayout(m_tradeTicketPage);
+    tradeLayout->setContentsMargins(0, 0, 0, 0);
+    tradeLayout->setSpacing(10);
+
     QGridLayout *form = new QGridLayout();
     form->setHorizontalSpacing(8);
     form->setVerticalSpacing(6);
@@ -419,7 +451,7 @@ void MainWindow::buildOrderPanel(QFrame *panel)
     form->addWidget(new QLabel("Price", panel), 1, 2);
     form->addWidget(m_orderPriceEdit, 1, 3);
 
-    containerLayout->addLayout(form);
+    tradeLayout->addLayout(form);
 
     QHBoxLayout *buttonRow = new QHBoxLayout();
     buttonRow->setSpacing(8);
@@ -431,11 +463,11 @@ void MainWindow::buildOrderPanel(QFrame *panel)
     m_cancelOrderButton->setProperty("accent", "neutral");
     buttonRow->addWidget(m_placeOrderButton, 1);
     buttonRow->addWidget(m_cancelOrderButton, 1);
-    containerLayout->addLayout(buttonRow);
+    tradeLayout->addLayout(buttonRow);
 
     QLabel *ordersHeader = new QLabel("Orders", panel);
     ordersHeader->setObjectName("sectionTitle");
-    containerLayout->addWidget(ordersHeader);
+    tradeLayout->addWidget(ordersHeader);
 
     m_ordersTable = new QTableWidget(panel);
     m_ordersTable->setColumnCount(10);
@@ -446,12 +478,101 @@ void MainWindow::buildOrderPanel(QFrame *panel)
     m_ordersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_ordersTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_ordersTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    containerLayout->addWidget(m_ordersTable, 1);
+    tradeLayout->addWidget(m_ordersTable, 1);
 
+    m_orderModeStack->addWidget(m_tradeTicketPage);
+
+    m_backtestPage = new QWidget(m_orderModeStack);
+    buildBacktestPanel(m_backtestPage);
+    m_orderModeStack->addWidget(m_backtestPage);
+
+    containerLayout->addWidget(m_orderModeStack);
     layout->addWidget(m_orderContainer);
 
     updateOrderPriceVisibility();
     updateOrderButtonAccent();
+}
+
+void MainWindow::buildBacktestPanel(QWidget *panel)
+{
+    QVBoxLayout *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+
+    QGridLayout *form = new QGridLayout();
+    form->setHorizontalSpacing(8);
+    form->setVerticalSpacing(6);
+
+    m_btDataSourceCombo = new QComboBox(panel);
+    m_btDataSourceCombo->addItems({tr("Synthetic"), tr("Binance"), tr("Stocks")});
+    m_btStartDateEdit = new QDateEdit(QDate::currentDate().addDays(-30), panel);
+    m_btStartDateEdit->setCalendarPopup(true);
+    m_btEndDateEdit = new QDateEdit(QDate::currentDate(), panel);
+    m_btEndDateEdit->setCalendarPopup(true);
+
+    m_btInitialCapitalEdit = new QLineEdit(panel);
+    m_btInitialCapitalEdit->setPlaceholderText(tr("Initial capital"));
+    m_btInitialCapitalEdit->setText(QStringLiteral("100000"));
+    m_btRiskEdit = new QLineEdit(panel);
+    m_btRiskEdit->setPlaceholderText(tr("Risk % per trade"));
+    m_btRiskEdit->setText(QStringLiteral("2.0"));
+
+    m_btStrategyCombo = new QComboBox(panel);
+    m_btStrategyCombo->addItems({tr("Passive Hold"), tr("Moving Average")});
+    m_btFastSpin = new QSpinBox(panel);
+    m_btFastSpin->setRange(2, 100);
+    m_btFastSpin->setValue(5);
+    m_btSlowSpin = new QSpinBox(panel);
+    m_btSlowSpin->setRange(3, 500);
+    m_btSlowSpin->setValue(20);
+    m_btFastSpin->setEnabled(false);
+    m_btSlowSpin->setEnabled(false);
+
+    form->addWidget(new QLabel(tr("Data Source"), panel), 0, 0);
+    form->addWidget(m_btDataSourceCombo, 0, 1);
+    form->addWidget(new QLabel(tr("From"), panel), 0, 2);
+    form->addWidget(m_btStartDateEdit, 0, 3);
+    form->addWidget(new QLabel(tr("To"), panel), 0, 4);
+    form->addWidget(m_btEndDateEdit, 0, 5);
+
+    form->addWidget(new QLabel(tr("Initial Capital"), panel), 1, 0);
+    form->addWidget(m_btInitialCapitalEdit, 1, 1);
+    form->addWidget(new QLabel(tr("Risk %"), panel), 1, 2);
+    form->addWidget(m_btRiskEdit, 1, 3);
+
+    form->addWidget(new QLabel(tr("Strategy"), panel), 2, 0);
+    form->addWidget(m_btStrategyCombo, 2, 1);
+    form->addWidget(new QLabel(tr("Fast Period"), panel), 2, 2);
+    form->addWidget(m_btFastSpin, 2, 3);
+    form->addWidget(new QLabel(tr("Slow Period"), panel), 2, 4);
+    form->addWidget(m_btSlowSpin, 2, 5);
+
+    layout->addLayout(form);
+
+    QHBoxLayout *actionRow = new QHBoxLayout();
+    actionRow->setSpacing(8);
+    m_btRunButton = new QPushButton(tr("Run Backtest"), panel);
+    m_btRunButton->setProperty("accent", "buy");
+    m_btResetButton = new QPushButton(tr("Reset"), panel);
+    m_btResetButton->setProperty("accent", "neutral");
+    actionRow->addWidget(m_btRunButton);
+    actionRow->addWidget(m_btResetButton);
+    layout->addLayout(actionRow);
+
+    QLabel *tradesHeader = new QLabel(tr("Completed Trades"), panel);
+    tradesHeader->setObjectName("sectionTitle");
+    layout->addWidget(tradesHeader);
+
+    m_tradesTable = new QTableWidget(panel);
+    m_tradesTable->setColumnCount(7);
+    m_tradesTable->setHorizontalHeaderLabels(
+        {tr("Symbol"), tr("Entry"), tr("Exit"), tr("Qty"), tr("Entry Px"), tr("Exit Px"), tr("P&L")});
+    m_tradesTable->horizontalHeader()->setStretchLastSection(true);
+    m_tradesTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_tradesTable->verticalHeader()->setVisible(false);
+    m_tradesTable->setSelectionMode(QAbstractItemView::NoSelection);
+    m_tradesTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    layout->addWidget(m_tradesTable, 1);
 }
 
 void MainWindow::buildPortfolioPanel(QFrame *panel)
@@ -501,12 +622,35 @@ void MainWindow::buildPortfolioPanel(QFrame *panel)
     m_positionsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     contentLayout->addWidget(m_positionsTable, 1);
 
-    layout->addWidget(m_portfolioContent, 1);
+    m_backtestSummaryWidget = new QWidget(panel);
+    QVBoxLayout *summaryLayout = new QVBoxLayout(m_backtestSummaryWidget);
+    summaryLayout->setContentsMargins(0, 0, 0, 0);
+    summaryLayout->setSpacing(8);
 
-    QHBoxLayout *footer = new QHBoxLayout();
-    footer->setContentsMargins(0, 0, 0, 0);
-    footer->addStretch(1);
-    layout->addLayout(footer);
+    auto buildMetricRow = [&](const QString &labelText, QLabel *&valueLabel) {
+        QHBoxLayout *row = new QHBoxLayout();
+        QLabel *label = new QLabel(labelText, panel);
+        valueLabel = new QLabel(QStringLiteral("-"), panel);
+        valueLabel->setObjectName("metricValue");
+        row->addWidget(label);
+        row->addStretch(1);
+        row->addWidget(valueLabel);
+        summaryLayout->addLayout(row);
+    };
+
+    buildMetricRow(tr("Initial Capital"), m_btInitialValueLabel);
+    buildMetricRow(tr("Final Equity"), m_btFinalEquityLabel);
+    buildMetricRow(tr("Net P&L"), m_btNetPnlLabel);
+    buildMetricRow(tr("Max Drawdown"), m_btDrawdownLabel);
+    buildMetricRow(tr("Win Rate"), m_btWinRateLabel);
+    buildMetricRow(tr("Trade Count"), m_btTradeCountLabel);
+    summaryLayout->addStretch(1);
+
+    m_portfolioStack = new QStackedWidget(panel);
+    m_portfolioStack->addWidget(m_portfolioContent);
+    m_portfolioStack->addWidget(m_backtestSummaryWidget);
+
+    layout->addWidget(m_portfolioStack, 1);
 }
 
 void MainWindow::populateIntervalSelector()
@@ -687,6 +831,9 @@ void MainWindow::applySelectedInterval(bool restartFeed)
 
 void MainWindow::setupConnections()
 {
+    connect(m_tradeModeButton, &QPushButton::clicked, this, [this]() { onModeChanged(false); });
+    connect(m_backtestModeButton, &QPushButton::clicked, this, [this]() { onModeChanged(true); });
+
     connect(m_feedSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::onFeedModeChanged);
     connect(m_intervalSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -729,6 +876,18 @@ void MainWindow::setupConnections()
 
     connect(m_themeToggle, &QToolButton::toggled,
             this, &MainWindow::onThemeToggled);
+    if (m_btRunButton)
+        connect(m_btRunButton, &QPushButton::clicked, this, &MainWindow::onRunBacktest);
+    if (m_btResetButton)
+        connect(m_btResetButton, &QPushButton::clicked, this, &MainWindow::onResetBacktest);
+    if (m_btStrategyCombo) {
+        connect(m_btStrategyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this, [this](int index) {
+                    const bool moving = index == 1;
+                    if (m_btFastSpin) m_btFastSpin->setEnabled(moving);
+                    if (m_btSlowSpin) m_btSlowSpin->setEnabled(moving);
+                });
+    }
 
     if (m_chartController) {
         connect(m_chartController, &ChartController::candleReceived,
@@ -786,6 +945,11 @@ void MainWindow::setupConnections()
         refreshOrders(m_tradingController->orders());
         refreshPortfolio(m_tradingController->snapshot(),
                          m_tradingController->positions());
+    }
+
+    if (m_backtestController) {
+        connect(m_backtestController, &BacktestController::backtestFinished,
+                this, &MainWindow::handleBacktestFinished);
     }
 }
 
@@ -1087,6 +1251,264 @@ void MainWindow::onThemeToggled(bool checked)
     applyTheme(checked ? Theme::Light : Theme::Dark);
 }
 
+void MainWindow::onModeChanged(bool backtestMode)
+{
+    if (m_tradeModeButton) {
+        const QSignalBlocker blocker(m_tradeModeButton);
+        m_tradeModeButton->setChecked(!backtestMode);
+    }
+    if (m_backtestModeButton) {
+        const QSignalBlocker blocker(m_backtestModeButton);
+        m_backtestModeButton->setChecked(backtestMode);
+    }
+    applyMode(backtestMode ? UIMode::Backtest : UIMode::Trade);
+}
+
+void MainWindow::onRunBacktest()
+{
+    if (!m_backtestController)
+        return;
+    if (m_mode != UIMode::Backtest)
+        applyMode(UIMode::Backtest);
+
+    const BacktestConfig config = collectBacktestConfig();
+    if (m_btRunButton)
+        m_btRunButton->setEnabled(false);
+    const BacktestResult result = m_backtestController->runBacktest(config);
+    Q_UNUSED(result);
+    if (m_btRunButton)
+        m_btRunButton->setEnabled(true);
+}
+
+void MainWindow::onResetBacktest()
+{
+    if (m_backtestController)
+        m_backtestController->reset();
+    clearBacktestUi();
+    if (m_chart)
+        m_chart->clearCandles();
+}
+
+void MainWindow::handleBacktestFinished(const BacktestResult &result)
+{
+    showBacktestResult(result);
+}
+
+MarketDataProvider::FeedMode MainWindow::dataSourceFromIndex(int index) const
+{
+    return feedModeFromIndex(index);
+}
+
+void MainWindow::applyMode(UIMode mode)
+{
+    if (m_mode == mode)
+        return;
+
+    m_mode = mode;
+    if (m_backtestController)
+        m_backtestController->setTradingMode(mode == UIMode::Trade ? TradingMode::Live
+                                                                   : TradingMode::Backtest);
+    if (m_mode == UIMode::Backtest)
+        onStopFeed();
+
+    if (m_orderModeStack) {
+        QWidget *target = (m_mode == UIMode::Trade) ? m_tradeTicketPage : m_backtestPage;
+        if (target)
+            m_orderModeStack->setCurrentWidget(target);
+    }
+
+    if (m_portfolioStack) {
+        QWidget *target = (m_mode == UIMode::Trade) ? m_portfolioContent : m_backtestSummaryWidget;
+        if (target)
+            m_portfolioStack->setCurrentWidget(target);
+    }
+
+    if (m_orderToggleButton)
+        m_orderToggleButton->setText(m_mode == UIMode::Trade ? tr("Trade") : tr("Backtest"));
+
+    if (m_mode == UIMode::Trade) {
+        clearBacktestUi();
+    } else if (m_chart) {
+        m_chart->clearCandles();
+    }
+
+    updateToolbarState();
+}
+
+void MainWindow::updateToolbarState()
+{
+    const bool live = (m_mode == UIMode::Trade);
+    auto setEnabledSafe = [live](QWidget *widget, bool alwaysEnabled = false) {
+        if (widget)
+            widget->setEnabled(alwaysEnabled ? true : live);
+    };
+    setEnabledSafe(m_feedSelector);
+    setEnabledSafe(m_intervalSelector);
+    setEnabledSafe(m_historySelector);
+    setEnabledSafe(m_startButton);
+    setEnabledSafe(m_stopButton);
+    if (m_symbolEdit)
+        m_symbolEdit->setEnabled(true);
+}
+
+BacktestConfig MainWindow::collectBacktestConfig() const
+{
+    BacktestConfig config;
+    config.feedMode = dataSourceFromIndex(m_btDataSourceCombo ? m_btDataSourceCombo->currentIndex() : 0);
+    config.interval = selectedIntervalCode();
+    config.startDate = m_btStartDateEdit ? m_btStartDateEdit->date() : QDate::currentDate().addDays(-30);
+    config.endDate = m_btEndDateEdit ? m_btEndDateEdit->date() : QDate::currentDate();
+    config.initialCapital = m_btInitialCapitalEdit ? m_btInitialCapitalEdit->text().toDouble() : 100000.0;
+    config.riskPerTradePct = m_btRiskEdit ? m_btRiskEdit->text().toDouble() : 2.0;
+    const QString symbol = m_symbolEdit ? m_symbolEdit->text().trimmed().toUpper() : QString();
+    config.symbol = symbol.isEmpty() ? defaultSymbolForMode(config.feedMode) : symbol;
+    if (config.interval.isEmpty())
+        config.interval = QStringLiteral("1m");
+
+    if (config.initialCapital <= 0.0)
+        config.initialCapital = 100000.0;
+    if (config.riskPerTradePct <= 0.0)
+        config.riskPerTradePct = 1.0;
+    config.strategy = (m_btStrategyCombo && m_btStrategyCombo->currentIndex() == 1)
+                          ? BacktestStrategy::MovingAverage
+                          : BacktestStrategy::PassiveHold;
+    config.fastPeriod = m_btFastSpin ? m_btFastSpin->value() : 5;
+    config.slowPeriod = m_btSlowSpin ? m_btSlowSpin->value() : 20;
+    return config;
+}
+
+void MainWindow::showBacktestResult(const BacktestResult &result)
+{
+    if (m_portfolioStack && m_backtestSummaryWidget)
+        m_portfolioStack->setCurrentWidget(m_backtestSummaryWidget);
+
+    QLocale locale;
+    auto setText = [&](QLabel *label, double value, bool percent = false) {
+        if (!label)
+            return;
+        if (percent) {
+            label->setText(locale.toString(value * 100.0, 'f', 1) + QChar('%'));
+        } else {
+            label->setText(locale.toCurrencyString(value, "$"));
+        }
+    };
+
+    if (m_btInitialValueLabel)
+        m_btInitialValueLabel->setText(locale.toCurrencyString(result.initialCapital, "$"));
+    if (m_btFinalEquityLabel)
+        m_btFinalEquityLabel->setText(locale.toCurrencyString(result.finalEquity, "$"));
+    if (m_btNetPnlLabel)
+        m_btNetPnlLabel->setText(locale.toCurrencyString(result.netPnl, "$"));
+    if (m_btDrawdownLabel)
+        m_btDrawdownLabel->setText(locale.toCurrencyString(result.maxDrawdown, "$"));
+    if (m_btWinRateLabel) {
+        if (result.tradeCount > 0) {
+            m_btWinRateLabel->setText(locale.toString(result.winRate * 100.0, 'f', 1) + QLatin1Char('%'));
+        } else {
+            m_btWinRateLabel->setText(QStringLiteral("-"));
+        }
+    }
+    if (m_btTradeCountLabel)
+        m_btTradeCountLabel->setText(QString::number(result.tradeCount));
+
+    refreshTradesTable(result.trades);
+
+    if (m_chart) {
+        m_chart->setCandles(result.candles);
+        m_chart->setTradeMarkers(markersForTrades(result.candles, result.trades));
+    }
+
+    if (m_statusLabel)
+        m_statusLabel->setText(tr("Backtest complete"));
+}
+
+void MainWindow::refreshTradesTable(const QList<CompletedTrade> &trades)
+{
+    if (!m_tradesTable)
+        return;
+    QLocale locale;
+    m_tradesTable->setRowCount(trades.size());
+    for (int row = 0; row < trades.size(); ++row) {
+        const CompletedTrade &trade = trades.at(row);
+        auto setItem = [&](int column, const QString &text) {
+            auto *item = new QTableWidgetItem(text);
+            item->setFlags(Qt::ItemIsEnabled);
+            m_tradesTable->setItem(row, column, item);
+        };
+        setItem(0, trade.symbol);
+        setItem(1, trade.entryTime.toLocalTime().toString("yyyy-MM-dd hh:mm"));
+        setItem(2, trade.exitTime.toLocalTime().toString("yyyy-MM-dd hh:mm"));
+        setItem(3, locale.toString(trade.quantity, 'f', 4));
+        setItem(4, locale.toString(trade.entryPrice, 'f', 2));
+        setItem(5, locale.toString(trade.exitPrice, 'f', 2));
+        setItem(6, locale.toCurrencyString(trade.pnl, "$"));
+    }
+}
+
+void MainWindow::clearBacktestUi()
+{
+    auto resetLabel = [](QLabel *label) {
+        if (label)
+            label->setText(QStringLiteral("-"));
+    };
+    resetLabel(m_btInitialValueLabel);
+    resetLabel(m_btFinalEquityLabel);
+    resetLabel(m_btNetPnlLabel);
+    resetLabel(m_btDrawdownLabel);
+    resetLabel(m_btWinRateLabel);
+    if (m_btTradeCountLabel)
+        m_btTradeCountLabel->setText(QStringLiteral("-"));
+    if (m_tradesTable)
+        m_tradesTable->setRowCount(0);
+    if (m_chart)
+        m_chart->setTradeMarkers({});
+}
+
+QVector<ChartWidget::TradeMarker> MainWindow::markersForTrades(const QVector<Candle> &candles,
+                                                               const QList<CompletedTrade> &trades) const
+{
+    QVector<ChartWidget::TradeMarker> markers;
+    if (candles.isEmpty() || trades.isEmpty())
+        return markers;
+
+    auto findIndexForTime = [&](const QDateTime &timestamp) -> int {
+        if (!timestamp.isValid())
+            return 0;
+        int bestIndex = 0;
+        qint64 bestDiff = std::numeric_limits<qint64>::max();
+        for (int i = 0; i < candles.size(); ++i) {
+            const qint64 diff = qAbs(candles[i].timestamp.msecsTo(timestamp));
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestIndex = i;
+                if (diff == 0)
+                    break;
+            }
+        }
+        return bestIndex;
+    };
+
+    for (const CompletedTrade &trade : trades) {
+        ChartWidget::TradeMarker entryMarker;
+        entryMarker.index = findIndexForTime(trade.entryTime);
+        entryMarker.price = trade.entryPrice;
+        entryMarker.isBuy = true;
+        entryMarker.quantity = trade.quantity;
+        entryMarker.pnl = 0.0;
+        markers.append(entryMarker);
+
+        ChartWidget::TradeMarker exitMarker;
+        exitMarker.index = findIndexForTime(trade.exitTime);
+        exitMarker.price = trade.exitPrice;
+        exitMarker.isBuy = false;
+        exitMarker.quantity = trade.quantity;
+        exitMarker.pnl = trade.pnl;
+        markers.append(exitMarker);
+    }
+
+    return markers;
+}
+
 void MainWindow::toggleWatchlistPanel(bool expanded, bool animate)
 {
     if (m_watchlistToggle) {
@@ -1215,8 +1637,8 @@ void MainWindow::togglePortfolioPanel(bool expanded, bool animate)
         updateToggleButtonState(m_portfolioToggleButton, expanded);
     }
 
-    if (m_portfolioContent)
-        m_portfolioContent->setVisible(expanded);
+    if (m_portfolioStack)
+        m_portfolioStack->setVisible(expanded);
 
     if (!m_verticalSplit || !m_portfolioPanelWidget || !m_topAreaWidget)
         return;
@@ -1245,8 +1667,8 @@ void MainWindow::togglePortfolioPanel(bool expanded, bool animate)
     auto finish = [this, expanded]() {
         if (m_portfolioPanelWidget)
             m_portfolioPanelWidget->setVisible(expanded);
-        if (m_portfolioContent)
-            m_portfolioContent->setVisible(expanded);
+        if (m_portfolioStack)
+            m_portfolioStack->setVisible(expanded);
     };
 
     if (expanded && m_portfolioPanelWidget)
@@ -1368,6 +1790,9 @@ void MainWindow::onOrderSelectionChanged()
 
 void MainWindow::refreshOrders(const QList<Order> &orders)
 {
+    if (m_mode != UIMode::Trade || !m_ordersTable)
+        return;
+
     m_ordersTable->setRowCount(orders.size());
     int row = 0;
     auto formatQuantity = [this](double value) {
@@ -1418,6 +1843,9 @@ void MainWindow::refreshOrders(const QList<Order> &orders)
 
 void MainWindow::refreshPortfolio(const PortfolioSnapshot &snapshot, const QList<Position> &positions)
 {
+    if (m_mode != UIMode::Trade)
+        return;
+
     QLocale locale;
     auto setCurrency = [&](QLabel *label, double value) {
         label->setText(locale.toCurrencyString(value));

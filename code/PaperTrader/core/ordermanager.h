@@ -41,6 +41,7 @@ public:
 
     void setLastPrice(const QString &symbol, double price);
     void setPortfolioManager(PortfolioManager *manager);
+    void reset();
 
 signals:
     void ordersChanged(const QList<Order> &orders);

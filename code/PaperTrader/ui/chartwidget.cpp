@@ -3,6 +3,7 @@
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygon>
 #include <QResizeEvent>
 #include <QWheelEvent>
 #include <QDateTime>
@@ -76,6 +77,22 @@ void ChartWidget::appendCandle(const Candle &c)
     if (isVisible()) update();
 }
 
+void ChartWidget::setCandles(const QVector<Candle> &candles)
+{
+    m_candles = candles;
+    refreshVisibleFromWidth();
+    m_followTail = false;
+    m_viewStart = std::max(0.0, static_cast<double>(total()) - m_visibleCount);
+    clampView();
+    update();
+}
+
+void ChartWidget::setTradeMarkers(const QVector<TradeMarker> &markers)
+{
+    m_markers = markers;
+    update();
+}
+
 void ChartWidget::refreshVisibleFromWidth()
 {
     const int w = std::max(1, chartRect().width());
@@ -135,6 +152,7 @@ void ChartWidget::paintEvent(QPaintEvent *)
 
     drawGridAndAxes(p, area, startIdx, endIdx, minP, maxP, yScale, yOffset);
     drawCandles(p, area, startIdx, endIdx, minP, maxP, yScale, yOffset);
+    drawTradeMarkers(p, area, startIdx, endIdx, minP, yScale, yOffset);
 
     if (m_followTail && !m_panning) {
         p.setRenderHint(QPainter::Antialiasing, true);
@@ -259,6 +277,7 @@ void ChartWidget::mouseReleaseEvent(QMouseEvent *)
 void ChartWidget::clearCandles()
 {
     m_candles.clear();
+    m_markers.clear();
     m_viewStart = 0.0;
     m_followTail = true;
     m_verticalPan = 0.0;
@@ -376,6 +395,44 @@ void ChartWidget::drawGridAndAxes(QPainter &p, const QRect &area,
         p.drawText(textRect, Qt::AlignHCenter | Qt::AlignTop, text);
     }
 
+    p.restore();
+}
+
+void ChartWidget::drawTradeMarkers(QPainter &p, const QRect &area,
+                                   int startIdx, int endIdx,
+                                   double minPrice, double yScale,
+                                   double yOffset)
+{
+    if (m_markers.isEmpty())
+        return;
+
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    for (const TradeMarker &marker : m_markers) {
+        if (marker.index < startIdx || marker.index >= endIdx)
+            continue;
+
+        const double rel = static_cast<double>(marker.index) - m_viewStart;
+        const int x = area.left() + static_cast<int>(rel * pitch()) + (m_candleWidth / 2);
+        const double y = priceToY(marker.price, minPrice, area, yScale, yOffset);
+        const bool isBuy = marker.isBuy;
+        const QColor color = isBuy ? QColor("#2ecc71") : QColor("#e74c3c");
+
+        QPolygon poly;
+        const int size = 8;
+        if (isBuy) {
+            poly << QPoint(x, static_cast<int>(y) - size)
+                 << QPoint(x - size, static_cast<int>(y) + size)
+                 << QPoint(x + size, static_cast<int>(y) + size);
+        } else {
+            poly << QPoint(x, static_cast<int>(y) + size)
+                 << QPoint(x - size, static_cast<int>(y) - size)
+                 << QPoint(x + size, static_cast<int>(y) - size);
+        }
+        p.setBrush(color);
+        p.setPen(Qt::NoPen);
+        p.drawPolygon(poly);
+    }
     p.restore();
 }
 

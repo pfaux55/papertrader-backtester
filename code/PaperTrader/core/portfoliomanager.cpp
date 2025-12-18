@@ -7,6 +7,17 @@
 PortfolioManager::PortfolioManager(QObject *parent)
     : QObject(parent) {}
 
+void PortfolioManager::reset(double startingCash)
+{
+    m_cash = startingCash;
+    m_positions.clear();
+    m_lastPrices.clear();
+    m_openOrders.clear();
+    m_realizedPnL = 0.0;
+    m_orderMargin = 0.0;
+    emitSnapshot();
+}
+
 double PortfolioManager::totalUnrealizedPnL() const
 {
     double total = 0.0;

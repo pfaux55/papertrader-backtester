@@ -37,6 +37,11 @@ void ExecutionSimulator::setPortfolioManager(PortfolioManager *manager)
     m_portfolioManager = manager;
 }
 
+void ExecutionSimulator::reset()
+{
+    m_openLimitOrders.clear();
+}
+
 void ExecutionSimulator::onCandle(const Candle &candle)
 {
     if (candle.symbol.isEmpty() || m_orderManager == nullptr)

@@ -14,6 +14,7 @@ public:
 
     void setOrderManager(OrderManager *manager);
     void setPortfolioManager(PortfolioManager *manager);
+    void reset();
 
 public slots:
     void onCandle(const Candle &candle);

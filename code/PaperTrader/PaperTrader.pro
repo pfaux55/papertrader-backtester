@@ -18,10 +18,12 @@ SOURCES += \
     core/ordermanager.cpp \
     core/portfoliomanager.cpp \
     core/storagemanager.cpp \
+    core/backtestmanager.cpp \
     ui/mainwindow.cpp \
     ui/chartwidget.cpp \
     ui/controllers/tradingcontroller.cpp \
-    ui/controllers/chartcontroller.cpp
+    ui/controllers/chartcontroller.cpp \
+    ui/controllers/backtestcontroller.cpp
 
 # --- Header files ---
 HEADERS += \
@@ -32,6 +34,7 @@ HEADERS += \
     core/ordermanager.h \
     core/portfoliomanager.h \
     core/storagemanager.h \
+    core/backtestmanager.h \
     core/models/candle.h \
     core/models/quote.h \
     core/models/order.h \
@@ -41,7 +44,8 @@ HEADERS += \
     ui/mainwindow.h \
     ui/chartwidget.h \
     ui/controllers/tradingcontroller.h \
-    ui/controllers/chartcontroller.h
+    ui/controllers/chartcontroller.h \
+    ui/controllers/backtestcontroller.h
 
 # --- UI / Resources (enable once created) ---
 # FORMS += ui/mainwindow.ui

@@ -12,6 +12,7 @@ PaperTraderApp::PaperTraderApp(QObject *parent)
     m_portfolioManager = new PortfolioManager(this);
     m_storageManager = new StorageManager(this);
     m_executionSimulator = new ExecutionSimulator(this);
+    m_backtestManager = new BacktestManager(this);
 
     m_chartManager->setMarketDataProvider(m_dataProvider);
     m_chartManager->setStorageManager(m_storageManager);
@@ -19,6 +20,9 @@ PaperTraderApp::PaperTraderApp(QObject *parent)
     m_orderManager->setPortfolioManager(m_portfolioManager);
     m_executionSimulator->setOrderManager(m_orderManager);
     m_executionSimulator->setPortfolioManager(m_portfolioManager);
+    m_backtestManager->setOrderManager(m_orderManager);
+    m_backtestManager->setPortfolioManager(m_portfolioManager);
+    m_backtestManager->setExecutionSimulator(m_executionSimulator);
 
     QObject::connect(m_dataProvider, &MarketDataProvider::connectionStateChanged,
                      this, [](bool ok){ qCInfo(lcApp) << (ok ? "Connected" : "Disconnected"); });
@@ -56,4 +60,13 @@ void PaperTraderApp::stopFeed()
     if (!m_dataProvider)
         return;
     m_dataProvider->stopFeed();
+}
+
+void PaperTraderApp::setTradingMode(TradingMode mode)
+{
+    if (m_mode == mode)
+        return;
+    m_mode = mode;
+    if (m_mode == TradingMode::Backtest)
+        stopFeed();
 }

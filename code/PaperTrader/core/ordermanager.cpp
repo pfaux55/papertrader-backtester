@@ -196,3 +196,11 @@ void OrderManager::setPortfolioManager(PortfolioManager *manager)
 {
     m_portfolio = manager;
 }
+
+void OrderManager::reset()
+{
+    m_nextId = 1;
+    m_orders.clear();
+    m_lastPrices.clear();
+    emit ordersChanged(m_orders.values());
+}
