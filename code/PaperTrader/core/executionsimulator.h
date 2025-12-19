@@ -27,4 +27,5 @@ private:
     OrderManager *m_orderManager = nullptr;
     PortfolioManager *m_portfolioManager = nullptr;
     QMap<int, Order> m_openLimitOrders;
+    QMap<int, Order> m_openStopOrders;
 };

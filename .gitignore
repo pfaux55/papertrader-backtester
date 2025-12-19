@@ -1,0 +1,29 @@
+# Qt Creator / qmake user files
+*.pro.user*
+*.qmake.stash
+
+# Qt Creator clangd cache
+.qtc_clangd/
+**/.qtc_clangd/
+
+# Common build output folders (Qt Creator shadow builds)
+build*/
+**/build*/
+
+# Project-specific: tests build output (never commit)
+code/PaperTrader/tests/build/
+code/PaperTrader/tests/build-linux-qt6/
+
+# Build artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.so
+*.dylib
+*.exe
+*.pdb
+*.ilk
+*.exp
+

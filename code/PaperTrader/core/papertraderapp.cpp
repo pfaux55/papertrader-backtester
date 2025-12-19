@@ -10,7 +10,7 @@ PaperTraderApp::PaperTraderApp(QObject *parent)
     m_chartManager = new ChartManager(this);
     m_orderManager = new OrderManager(this);
     m_portfolioManager = new PortfolioManager(this);
-    m_storageManager = new StorageManager(this);
+    m_storageManager = StorageManager::getInstance();
     m_executionSimulator = new ExecutionSimulator(this);
     m_backtestManager = new BacktestManager(this);
 

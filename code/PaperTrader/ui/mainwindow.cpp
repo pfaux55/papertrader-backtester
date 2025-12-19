@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 #include "core/papertraderapp.h"
+#include "uitheme.h"
 
+#include <QApplication>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFrame>
@@ -17,6 +19,9 @@
 #include <QLocale>
 #include <QJsonObject>
 #include <QItemSelectionModel>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
+#include <QSequentialAnimationGroup>
 #include <QVariantAnimation>
 #include <QEasingCurve>
 #include <QAbstractAnimation>
@@ -26,6 +31,7 @@
 #include <QStackedWidget>
 #include <QDateEdit>
 #include <QSpinBox>
+#include <QTimer>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -131,6 +137,81 @@ void animateSplitterSizes(QSplitter *splitter,
                      });
     animation->start(QAbstractAnimation::DeleteWhenStopped);
 }
+
+void fadeWidgetSwap(QWidget *widget, const std::function<void()> &swapAction)
+{
+    if (!widget) {
+        if (swapAction)
+            swapAction();
+        return;
+    }
+
+    auto *effect = qobject_cast<QGraphicsOpacityEffect *>(widget->graphicsEffect());
+    if (!effect) {
+        effect = new QGraphicsOpacityEffect(widget);
+        effect->setOpacity(1.0);
+        widget->setGraphicsEffect(effect);
+    }
+
+    if (auto *existing = widget->findChild<QAbstractAnimation *>(QStringLiteral("__fadeSwap"))) {
+        existing->stop();
+        existing->deleteLater();
+        effect->setOpacity(1.0);
+    }
+
+    auto *fadeOut = new QPropertyAnimation(effect, "opacity");
+    fadeOut->setDuration(120);
+    fadeOut->setEasingCurve(QEasingCurve::InOutCubic);
+    fadeOut->setStartValue(effect->opacity());
+    fadeOut->setEndValue(0.0);
+
+    auto *fadeIn = new QPropertyAnimation(effect, "opacity");
+    fadeIn->setDuration(160);
+    fadeIn->setEasingCurve(QEasingCurve::InOutCubic);
+    fadeIn->setStartValue(0.0);
+    fadeIn->setEndValue(1.0);
+
+    if (swapAction) {
+        QObject::connect(fadeOut, &QPropertyAnimation::finished, widget, [swapAction]() {
+            swapAction();
+        });
+    }
+
+    auto *group = new QSequentialAnimationGroup(widget);
+    group->setObjectName(QStringLiteral("__fadeSwap"));
+    group->addAnimation(fadeOut);
+    group->addAnimation(fadeIn);
+    QObject::connect(group, &QSequentialAnimationGroup::finished, widget, [effect]() {
+        if (effect)
+            effect->setOpacity(1.0);
+    });
+    group->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void animateOpacity(QWidget *widget, double endOpacity, int durationMs)
+{
+    if (!widget)
+        return;
+
+    if (auto *existing = widget->findChild<QAbstractAnimation *>(QStringLiteral("__fadeOpacity"))) {
+        existing->stop();
+    }
+
+    auto *effect = qobject_cast<QGraphicsOpacityEffect *>(widget->graphicsEffect());
+    if (!effect) {
+        effect = new QGraphicsOpacityEffect(widget);
+        effect->setOpacity(1.0);
+        widget->setGraphicsEffect(effect);
+    }
+
+    auto *animation = new QPropertyAnimation(effect, "opacity", widget);
+    animation->setObjectName(QStringLiteral("__fadeOpacity"));
+    animation->setDuration(durationMs);
+    animation->setEasingCurve(QEasingCurve::InOutCubic);
+    animation->setStartValue(effect->opacity());
+    animation->setEndValue(endOpacity);
+    animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
 }
 
 MainWindow::MainWindow(ChartController *chartController,
@@ -147,7 +228,7 @@ MainWindow::MainWindow(ChartController *chartController,
     setupConnections();
     loadStateFromStorage();
 
-    m_statusLabel->setText("🔴 Disconnected");
+    setStatus(StatusTone::Neutral, tr("Disconnected"));
 }
 
 MainWindow::~MainWindow()
@@ -185,6 +266,8 @@ void MainWindow::setupUi()
     m_startButton = new QPushButton("Start Feed", this);
     m_stopButton  = new QPushButton("Stop Feed", this);
     m_statusLabel = new QLabel("", this);
+    m_statusLabel->setObjectName("statusLabel");
+    m_statusLabel->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
     m_statusLabel->setMinimumWidth(120);
 
     toolbarLayout->addWidget(new QLabel("Feed:", this));
@@ -211,6 +294,10 @@ void MainWindow::setupUi()
     m_tradeModeButton->setCheckable(true);
     m_backtestModeButton->setCheckable(true);
     m_tradeModeButton->setChecked(true);
+    m_tradeModeButton->setObjectName("modeSegment");
+    m_backtestModeButton->setObjectName("modeSegment");
+    m_tradeModeButton->setProperty("segment", "left");
+    m_backtestModeButton->setProperty("segment", "right");
     modeLayout->addWidget(m_tradeModeButton);
     modeLayout->addWidget(m_backtestModeButton);
     toolbarLayout->addWidget(modeSwitch);
@@ -387,6 +474,9 @@ void MainWindow::buildWatchlistPanel(QFrame *panel)
     m_watchlistView = new QListWidget(panel);
     m_watchlistView->setAlternatingRowColors(true);
     m_watchlistView->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_watchlistView->setFrameShape(QFrame::NoFrame);
+    m_watchlistView->setUniformItemSizes(true);
+    m_watchlistView->setSpacing(2);
     m_watchlistView->setMinimumWidth(180);
 
     containerLayout->addLayout(inputLayout);
@@ -425,7 +515,7 @@ void MainWindow::buildOrderPanel(QFrame *panel)
     form->setVerticalSpacing(6);
 
     m_orderTypeCombo = new QComboBox(panel);
-    m_orderTypeCombo->addItems({"Market", "Limit"});
+    m_orderTypeCombo->addItems({"Market", "Limit", "Stop"});
 
     m_orderSideCombo = new QComboBox(panel);
     m_orderSideCombo->addItems({"Buy", "Sell"});
@@ -474,10 +564,16 @@ void MainWindow::buildOrderPanel(QFrame *panel)
     m_ordersTable->setHorizontalHeaderLabels({"ID", "Symbol", "Side", "Type", "Requested", "Working", "Filled", "Price", "Fee", "Status"});
     m_ordersTable->horizontalHeader()->setStretchLastSection(true);
     m_ordersTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_ordersTable->horizontalHeader()->setHighlightSections(false);
     m_ordersTable->verticalHeader()->setVisible(false);
+    m_ordersTable->verticalHeader()->setDefaultSectionSize(28);
     m_ordersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_ordersTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_ordersTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_ordersTable->setShowGrid(false);
+    m_ordersTable->setAlternatingRowColors(true);
+    m_ordersTable->setFrameShape(QFrame::NoFrame);
+    m_ordersTable->setWordWrap(false);
     tradeLayout->addWidget(m_ordersTable, 1);
 
     m_orderModeStack->addWidget(m_tradeTicketPage);
@@ -569,9 +665,15 @@ void MainWindow::buildBacktestPanel(QWidget *panel)
         {tr("Symbol"), tr("Entry"), tr("Exit"), tr("Qty"), tr("Entry Px"), tr("Exit Px"), tr("P&L")});
     m_tradesTable->horizontalHeader()->setStretchLastSection(true);
     m_tradesTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_tradesTable->horizontalHeader()->setHighlightSections(false);
     m_tradesTable->verticalHeader()->setVisible(false);
+    m_tradesTable->verticalHeader()->setDefaultSectionSize(28);
     m_tradesTable->setSelectionMode(QAbstractItemView::NoSelection);
     m_tradesTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tradesTable->setShowGrid(false);
+    m_tradesTable->setAlternatingRowColors(true);
+    m_tradesTable->setFrameShape(QFrame::NoFrame);
+    m_tradesTable->setWordWrap(false);
     layout->addWidget(m_tradesTable, 1);
 }
 
@@ -617,9 +719,15 @@ void MainWindow::buildPortfolioPanel(QFrame *panel)
     m_positionsTable->setHorizontalHeaderLabels({"Symbol", "Qty", "Avg Price", "Last", "Unrealized"});
     m_positionsTable->horizontalHeader()->setStretchLastSection(true);
     m_positionsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_positionsTable->horizontalHeader()->setHighlightSections(false);
     m_positionsTable->verticalHeader()->setVisible(false);
+    m_positionsTable->verticalHeader()->setDefaultSectionSize(28);
     m_positionsTable->setSelectionMode(QAbstractItemView::NoSelection);
     m_positionsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_positionsTable->setShowGrid(false);
+    m_positionsTable->setAlternatingRowColors(true);
+    m_positionsTable->setFrameShape(QFrame::NoFrame);
+    m_positionsTable->setWordWrap(false);
     contentLayout->addWidget(m_positionsTable, 1);
 
     m_backtestSummaryWidget = new QWidget(panel);
@@ -907,12 +1015,15 @@ void MainWindow::setupConnections()
                 });
         connect(m_chartController, &ChartController::connectionStateChanged,
                 this, [this](bool connected) {
-                    m_statusLabel->setText(connected ? "🟢 Connected" : "🔴 Disconnected");
+                    setStatus(connected ? StatusTone::Success : StatusTone::Neutral,
+                              connected ? tr("Connected") : tr("Disconnected"));
                 });
         connect(m_chartController, &ChartController::feedStarted,
                 this, [this](const QString &symbol, MarketDataProvider::FeedMode) {
                     m_chart->clearCandles();
                     m_lastSymbol = symbol;
+                    if (m_chart)
+                        m_chart->setSymbol(symbol.toUpper());
                     m_lastPrice = 0.0;
                     m_lastQuote = {};
                     m_feedRunning = true;
@@ -920,18 +1031,44 @@ void MainWindow::setupConnections()
                     setWindowTitle(QString("PaperTrader - %1 (%2)")
                                        .arg(symbol)
                                        .arg(m_feedSelector->currentText()));
-                    m_statusLabel->setText(tr("🟡 Connecting"));
+                    setStatus(StatusTone::Info, tr("Connecting…"));
                 });
         connect(m_chartController, &ChartController::feedStopped,
                 this, [this]() {
                     m_chart->clearCandles();
                     m_lastSymbol.clear();
+                    if (m_chart)
+                        m_chart->setSymbol(QString());
                     m_lastPrice = 0.0;
                     m_lastQuote = {};
                     m_feedRunning = false;
-                    m_statusLabel->setText("🔴 Disconnected");
+                    setStatus(StatusTone::Neutral, tr("Disconnected"));
                     setWindowTitle("PaperTrader - Market Feed Viewer");
                 });
+    }
+
+    if (m_horizontalSplit) {
+        connect(m_horizontalSplit, &QSplitter::splitterMoved, this, [this](int, int) {
+            if (m_orderPanelWidget && m_orderPanelWidget->isVisible()) {
+                const int w = m_orderPanelWidget->width();
+                if (w > 0)
+                    m_savedOrderWidth = w;
+            }
+            if (m_watchlistPanelWidget && m_watchlistPanelWidget->isVisible()) {
+                const int w = m_watchlistPanelWidget->width();
+                if (w > 0)
+                    m_savedWatchlistWidth = w;
+            }
+        });
+    }
+    if (m_verticalSplit) {
+        connect(m_verticalSplit, &QSplitter::splitterMoved, this, [this](int, int) {
+            if (m_portfolioPanelWidget && m_portfolioPanelWidget->isVisible()) {
+                const int h = m_portfolioPanelWidget->height();
+                if (h > 0)
+                    m_savedPortfolioHeight = h;
+            }
+        });
     }
 
     if (m_tradingController) {
@@ -986,7 +1123,7 @@ void MainWindow::onStartFeed()
 
     if (m_chartController) {
         if (!m_chartController->startFeed(symbol)) {
-            m_statusLabel->setText(tr("⚠️ Enter a symbol"));
+            setStatus(StatusTone::Warning, tr("Enter a symbol"));
             return;
         }
         m_lastSymbol = symbol.toUpper();
@@ -1058,21 +1195,27 @@ void MainWindow::onOrderTypeChanged(int)
 
 void MainWindow::updateOrderPriceVisibility()
 {
-    const bool isLimit = currentOrderType() == OrderManager::OrderType::Limit;
-    m_orderPriceEdit->setEnabled(isLimit);
-    if (!isLimit) {
+    const OrderManager::OrderType type = currentOrderType();
+    const bool needsPrice = type != OrderManager::OrderType::Market;
+    m_orderPriceEdit->setEnabled(needsPrice);
+    if (!needsPrice) {
         m_orderPriceEdit->clear();
         m_orderPriceEdit->setPlaceholderText("Market (auto)");
     } else {
-        m_orderPriceEdit->setPlaceholderText("Price");
+        m_orderPriceEdit->setPlaceholderText(type == OrderManager::OrderType::Stop
+                                                 ? "Stop price"
+                                                 : "Price");
     }
 }
 
 OrderManager::OrderType MainWindow::currentOrderType() const
 {
-    return (m_orderTypeCombo->currentIndex() == 1)
-    ? OrderManager::OrderType::Limit
-    : OrderManager::OrderType::Market;
+    const QString typeText = m_orderTypeCombo->currentText().trimmed().toUpper();
+    if (typeText == QLatin1String("LIMIT"))
+        return OrderManager::OrderType::Limit;
+    if (typeText == QLatin1String("STOP"))
+        return OrderManager::OrderType::Stop;
+    return OrderManager::OrderType::Market;
 }
 
 void MainWindow::onOrderSideChanged(int)
@@ -1178,60 +1321,46 @@ void MainWindow::applyTheme(Theme theme)
         m_themeToggle->update();
     }
 
-    setStyleSheet(styleSheetForTheme(theme));
+    const auto style = ui::themeStyle(theme == Theme::Light ? ui::ThemeVariant::Light
+                                                            : ui::ThemeVariant::Dark);
+    qApp->setPalette(style.palette);
+    qApp->setStyleSheet(style.styleSheet);
     updateOrderButtonAccent();
     updateToggleButtonState(m_watchlistToggle, m_watchlistToggle && m_watchlistToggle->isChecked());
     updateToggleButtonState(m_orderToggleButton, m_orderToggleButton && m_orderToggleButton->isChecked());
     updateToggleButtonState(m_portfolioToggleButton, m_portfolioToggleButton && m_portfolioToggleButton->isChecked());
 }
 
-QString MainWindow::styleSheetForTheme(Theme theme) const
+void MainWindow::setStatus(StatusTone tone, const QString &text)
 {
-    if (theme == Theme::Light) {
-        return QStringLiteral(
-            "QWidget { color: #1b2332; background-color: #f5f6fa; font-family: 'Inter', 'Segoe UI', sans-serif; }"
-            "QFrame#toolbar { background-color: #ffffff; border-radius: 10px; border: 1px solid #dce1f0; }"
-            "QFrame#watchlistPanel, QFrame#orderPanel, QFrame#portfolioPanel { background-color: #ffffff; border-radius: 10px; border: 1px solid #d4d9e5; }"
-            "QLineEdit, QComboBox { background-color: #eef1f8; border: 1px solid #c7cedd; border-radius: 6px; padding: 4px 8px; color: #1b2332; }"
-            "QPushButton#tradeActionButton[accent=\"buy\"] { background-color: #2f6df7; color: #ffffff; border-radius: 6px; padding: 6px 16px; font-weight: 600; }"
-            "QPushButton#tradeActionButton[accent=\"buy\"]:hover { background-color: #3a77ff; }"
-            "QPushButton#tradeActionButton[accent=\"sell\"] { background-color: #e04646; color: #ffffff; border-radius: 6px; padding: 6px 16px; font-weight: 600; }"
-            "QPushButton#tradeActionButton[accent=\"sell\"]:hover { background-color: #eb5959; }"
-            "QPushButton[accent=\"neutral\"] { background-color: #d7dcea; color: #1b2332; border-radius: 6px; padding: 6px 14px; }"
-            "QPushButton[accent=\"neutral\"]:hover { background-color: #c9cfe0; }"
-            "QToolButton#panelToggle { min-width: 44px; min-height: 44px; border-radius: 14px; border: 1px solid #ccd2e2; background-color: #eef1f8; color: #4a556f; font-weight: 600; }"
-            "QToolButton#panelToggle[active=\"true\"] { background-color: #d9def0; color: #1b2332; }"
-            "QToolButton#panelToggle:hover { background-color: #d0d6ea; }"
-            "QToolButton#themeToggle { border: 1px solid #ccd2e2; border-radius: 12px; background-color: #eef1f8; padding: 4px 10px; }"
-            "QToolButton#themeToggle:hover { background-color: #d9def0; }"
-            "QListWidget, QTableWidget { background-color: #ffffff; border: 1px solid #d4d9e5; border-radius: 8px; color: #1b2332; }"
-            "QHeaderView::section { background-color: #eef1f8; border: none; color: #4a556f; }"
-            "QLabel#sectionTitle { font-weight: 600; font-size: 14px; color: #4a556f; }"
-            "QLabel#metricValue { font-size: 18px; font-weight: 600; color: #1b2332; }"
-            );
+    if (!m_statusLabel)
+        return;
+
+    const char *toneName = "neutral";
+    switch (tone) {
+    case StatusTone::Success:
+        toneName = "success";
+        break;
+    case StatusTone::Info:
+        toneName = "info";
+        break;
+    case StatusTone::Warning:
+        toneName = "warning";
+        break;
+    case StatusTone::Error:
+        toneName = "error";
+        break;
+    case StatusTone::Neutral:
+    default:
+        toneName = "neutral";
+        break;
     }
 
-    return QStringLiteral(
-        "QWidget { color: #e6ecf4; background-color: #10131b; font-family: 'Inter', 'Segoe UI', sans-serif; }"
-        "QFrame#toolbar { background-color: #191e2b; border-radius: 10px; }"
-        "QFrame#watchlistPanel, QFrame#orderPanel, QFrame#portfolioPanel { background-color: #161b2a; border-radius: 10px; border: 1px solid rgba(70, 80, 110, 0.6); }"
-        "QLineEdit, QComboBox { background-color: #0f1320; border: 1px solid #2f3850; border-radius: 6px; padding: 4px 8px; color: #e6ecf4; }"
-        "QPushButton#tradeActionButton[accent=\"buy\"] { background-color: #3366ff; color: #ffffff; border-radius: 6px; padding: 6px 16px; font-weight: 600; }"
-        "QPushButton#tradeActionButton[accent=\"buy\"]:hover { background-color: #3f74ff; }"
-        "QPushButton#tradeActionButton[accent=\"sell\"] { background-color: #ef5361; color: #ffffff; border-radius: 6px; padding: 6px 16px; font-weight: 600; }"
-        "QPushButton#tradeActionButton[accent=\"sell\"]:hover { background-color: #f16d78; }"
-        "QPushButton[accent=\"neutral\"] { background-color: #2a3145; color: #d7dbea; border-radius: 6px; padding: 6px 14px; }"
-        "QPushButton[accent=\"neutral\"]:hover { background-color: #343c56; }"
-        "QToolButton#panelToggle { min-width: 44px; min-height: 44px; border-radius: 14px; border: 1px solid rgba(70, 80, 110, 0.7); background-color: #121622; color: #aeb6d9; font-weight: 600; }"
-        "QToolButton#panelToggle[active=\"true\"] { background-color: #1f2640; color: #eef2ff; }"
-        "QToolButton#panelToggle:hover { background-color: #283051; }"
-        "QToolButton#themeToggle { border: 1px solid rgba(70, 80, 110, 0.7); border-radius: 12px; background-color: #121622; padding: 4px 10px; color: #e6ecf4; }"
-        "QToolButton#themeToggle:hover { background-color: #1f2640; }"
-        "QListWidget, QTableWidget { background-color: #0f1320; border: 1px solid #2f3850; border-radius: 8px; color: #e6ecf4; }"
-        "QHeaderView::section { background-color: #1b2133; border: none; color: #aeb6d9; }"
-        "QLabel#sectionTitle { font-weight: 600; font-size: 14px; color: #aeb6d9; }"
-        "QLabel#metricValue { font-size: 18px; font-weight: 600; color: #e6ecf4; }"
-        );
+    m_statusLabel->setText(text);
+    m_statusLabel->setProperty("tone", toneName);
+    m_statusLabel->style()->unpolish(m_statusLabel);
+    m_statusLabel->style()->polish(m_statusLabel);
+    m_statusLabel->update();
 }
 
 void MainWindow::onOrderRejected(const QString &symbol, const QString &errorCode, double rejectedQuantity)
@@ -1243,12 +1372,13 @@ void MainWindow::onOrderRejected(const QString &symbol, const QString &errorCode
                       .arg(message,
                            locale.toString(rejectedQuantity, 'f', m_quantityPrecision));
     }
-    m_statusLabel->setText(tr("⚠️ %1 [%2]").arg(message, symbol));
+    setStatus(StatusTone::Error, tr("%1 [%2]").arg(message, symbol));
 }
 
 void MainWindow::onThemeToggled(bool checked)
 {
     applyTheme(checked ? Theme::Light : Theme::Dark);
+    persistSettings();
 }
 
 void MainWindow::onModeChanged(bool backtestMode)
@@ -1313,15 +1443,34 @@ void MainWindow::applyMode(UIMode mode)
 
     if (m_orderModeStack) {
         QWidget *target = (m_mode == UIMode::Trade) ? m_tradeTicketPage : m_backtestPage;
-        if (target)
+        if (target) {
             m_orderModeStack->setCurrentWidget(target);
+            target->setVisible(true);
+            target->updateGeometry();
+            target->update();
+        }
     }
 
     if (m_portfolioStack) {
         QWidget *target = (m_mode == UIMode::Trade) ? m_portfolioContent : m_backtestSummaryWidget;
-        if (target)
+        if (target) {
             m_portfolioStack->setCurrentWidget(target);
+            target->setVisible(true);
+            target->updateGeometry();
+            target->update();
+        }
     }
+
+    QTimer::singleShot(0, this, [this]() {
+        if (m_orderModeStack) {
+            m_orderModeStack->updateGeometry();
+            m_orderModeStack->update();
+        }
+        if (m_portfolioStack) {
+            m_portfolioStack->updateGeometry();
+            m_portfolioStack->update();
+        }
+    });
 
     if (m_orderToggleButton)
         m_orderToggleButton->setText(m_mode == UIMode::Trade ? tr("Trade") : tr("Backtest"));
@@ -1383,16 +1532,6 @@ void MainWindow::showBacktestResult(const BacktestResult &result)
         m_portfolioStack->setCurrentWidget(m_backtestSummaryWidget);
 
     QLocale locale;
-    auto setText = [&](QLabel *label, double value, bool percent = false) {
-        if (!label)
-            return;
-        if (percent) {
-            label->setText(locale.toString(value * 100.0, 'f', 1) + QChar('%'));
-        } else {
-            label->setText(locale.toCurrencyString(value, "$"));
-        }
-    };
-
     if (m_btInitialValueLabel)
         m_btInitialValueLabel->setText(locale.toCurrencyString(result.initialCapital, "$"));
     if (m_btFinalEquityLabel)
@@ -1414,12 +1553,13 @@ void MainWindow::showBacktestResult(const BacktestResult &result)
     refreshTradesTable(result.trades);
 
     if (m_chart) {
+        m_chart->setSymbol(result.config.symbol.toUpper());
         m_chart->setCandles(result.candles);
         m_chart->setTradeMarkers(markersForTrades(result.candles, result.trades));
     }
 
     if (m_statusLabel)
-        m_statusLabel->setText(tr("Backtest complete"));
+        setStatus(StatusTone::Success, tr("Backtest complete"));
 }
 
 void MainWindow::refreshTradesTable(const QList<CompletedTrade> &trades)
@@ -1433,6 +1573,8 @@ void MainWindow::refreshTradesTable(const QList<CompletedTrade> &trades)
         auto setItem = [&](int column, const QString &text) {
             auto *item = new QTableWidgetItem(text);
             item->setFlags(Qt::ItemIsEnabled);
+            item->setTextAlignment((column >= 3) ? (Qt::AlignRight | Qt::AlignVCenter)
+                                                 : (Qt::AlignLeft | Qt::AlignVCenter));
             m_tradesTable->setItem(row, column, item);
         };
         setItem(0, trade.symbol);
@@ -1561,8 +1703,23 @@ void MainWindow::toggleWatchlistPanel(bool expanded, bool animate)
 
     if (!animate) {
         m_horizontalSplit->setSizes(targetSizes);
+        if (expanded) {
+            if (auto *effect = qobject_cast<QGraphicsOpacityEffect *>(m_watchlistPanelWidget->graphicsEffect())) {
+                effect->setOpacity(1.0);
+            }
+        }
         finish();
     } else {
+        if (m_watchlistPanelWidget) {
+            auto *effect = qobject_cast<QGraphicsOpacityEffect *>(m_watchlistPanelWidget->graphicsEffect());
+            if (!effect) {
+                effect = new QGraphicsOpacityEffect(m_watchlistPanelWidget);
+                m_watchlistPanelWidget->setGraphicsEffect(effect);
+            }
+            if (expanded)
+                effect->setOpacity(0.0);
+        }
+        animateOpacity(m_watchlistPanelWidget, expanded ? 1.0 : 0.0, 200);
         animateSplitterSizes(m_horizontalSplit, currentSizes, targetSizes, finish);
     }
 }
@@ -1619,8 +1776,23 @@ void MainWindow::toggleOrderPanel(bool expanded, bool animate)
 
     if (!animate) {
         m_horizontalSplit->setSizes(targetSizes);
+        if (expanded) {
+            if (auto *effect = qobject_cast<QGraphicsOpacityEffect *>(m_orderPanelWidget->graphicsEffect())) {
+                effect->setOpacity(1.0);
+            }
+        }
         finish();
     } else {
+        if (m_orderPanelWidget) {
+            auto *effect = qobject_cast<QGraphicsOpacityEffect *>(m_orderPanelWidget->graphicsEffect());
+            if (!effect) {
+                effect = new QGraphicsOpacityEffect(m_orderPanelWidget);
+                m_orderPanelWidget->setGraphicsEffect(effect);
+            }
+            if (expanded)
+                effect->setOpacity(0.0);
+        }
+        animateOpacity(m_orderPanelWidget, expanded ? 1.0 : 0.0, 200);
         animateSplitterSizes(m_horizontalSplit, currentSizes, targetSizes, finish);
     }
 }
@@ -1637,8 +1809,8 @@ void MainWindow::togglePortfolioPanel(bool expanded, bool animate)
         updateToggleButtonState(m_portfolioToggleButton, expanded);
     }
 
-    if (m_portfolioStack)
-        m_portfolioStack->setVisible(expanded);
+    if (expanded && m_portfolioStack)
+        m_portfolioStack->setVisible(true);
 
     if (!m_verticalSplit || !m_portfolioPanelWidget || !m_topAreaWidget)
         return;
@@ -1676,8 +1848,23 @@ void MainWindow::togglePortfolioPanel(bool expanded, bool animate)
 
     if (!animate) {
         m_verticalSplit->setSizes(targetSizes);
+        if (expanded) {
+            if (auto *effect = qobject_cast<QGraphicsOpacityEffect *>(m_portfolioPanelWidget->graphicsEffect())) {
+                effect->setOpacity(1.0);
+            }
+        }
         finish();
     } else {
+        if (m_portfolioPanelWidget) {
+            auto *effect = qobject_cast<QGraphicsOpacityEffect *>(m_portfolioPanelWidget->graphicsEffect());
+            if (!effect) {
+                effect = new QGraphicsOpacityEffect(m_portfolioPanelWidget);
+                m_portfolioPanelWidget->setGraphicsEffect(effect);
+            }
+            if (expanded)
+                effect->setOpacity(0.0);
+        }
+        animateOpacity(m_portfolioPanelWidget, expanded ? 1.0 : 0.0, 200);
         animateSplitterSizes(m_verticalSplit, currentSizes, targetSizes, finish);
     }
 }
@@ -1693,13 +1880,18 @@ void MainWindow::onPlaceOrder()
     double price = m_orderPriceEdit->text().toDouble();
 
     if (symbol.isEmpty() || quantity <= 0.0) {
-        m_statusLabel->setText("⚠️ Invalid order");
+        setStatus(StatusTone::Warning, tr("Invalid order"));
         return;
     }
 
     const OrderManager::OrderType type = currentOrderType();
     if (type == OrderManager::OrderType::Limit && price <= 0.0) {
-        m_statusLabel->setText("⚠️ Enter limit price");
+        setStatus(StatusTone::Warning, tr("Enter limit price"));
+        return;
+    }
+
+    if (type == OrderManager::OrderType::Stop && price <= 0.0) {
+        setStatus(StatusTone::Warning, tr("Enter stop price"));
         return;
     }
 
@@ -1709,7 +1901,7 @@ void MainWindow::onPlaceOrder()
                                           ? referenceQuote.last
                                           : referenceQuote.mid();
         if (referencePrice <= 0.0) {
-            m_statusLabel->setText("⚠️ Awaiting price data");
+            setStatus(StatusTone::Warning, tr("Awaiting price data"));
             return;
         }
         price = referencePrice;
@@ -1718,7 +1910,7 @@ void MainWindow::onPlaceOrder()
     const OrderManager::OrderPlacementResult result = m_tradingController->placeOrder(type, symbol, side, quantity, price);
 
     if (!result.accepted) {
-        m_statusLabel->setText(QStringLiteral("❌ %1").arg(errorCodeToMessage(result.errorCode)));
+        setStatus(StatusTone::Error, errorCodeToMessage(result.errorCode));
         return;
     }
 
@@ -1739,15 +1931,15 @@ void MainWindow::onPlaceOrder()
                 }
                 return text;
             };
-            statusText = tr("⚠️ %1 (rejected %2)")
+            statusText = tr("%1 (rejected %2)")
                              .arg(reason, formatQty(rejectedQty));
         } else {
-            statusText = tr("⚠️ %1").arg(reason);
+            statusText = reason;
         }
     } else {
-        statusText = tr("✅ Order sent");
+        statusText = tr("Order sent");
     }
-    m_statusLabel->setText(statusText);
+    setStatus(result.partial ? StatusTone::Warning : StatusTone::Success, statusText);
 
     if (!m_watchlist.contains(symbol)) {
         m_watchlist.append(symbol);
@@ -1777,7 +1969,7 @@ void MainWindow::onCancelSelectedOrder()
     if (!ok)
         id = idItem->text().toInt(&ok);
     if (ok && m_tradingController->cancelOrder(id)) {
-        m_statusLabel->setText("✅ Order cancelled");
+        setStatus(StatusTone::Success, tr("Order cancelled"));
     }
 }
 
@@ -1810,6 +2002,9 @@ void MainWindow::refreshOrders(const QList<Order> &orders)
         auto makeItem = [&](int column, const QString &text) {
             auto *item = new QTableWidgetItem(text);
             item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+            item->setTextAlignment((column == 0 || (column >= 4 && column <= 8))
+                                       ? (Qt::AlignRight | Qt::AlignVCenter)
+                                       : (Qt::AlignLeft | Qt::AlignVCenter));
             if (column == 9 && !order.errorCode.isEmpty())
                 item->setToolTip(errorCodeToMessage(order.errorCode));
             m_ordersTable->setItem(row, column, item);
@@ -1818,6 +2013,7 @@ void MainWindow::refreshOrders(const QList<Order> &orders)
         auto *idItem = new QTableWidgetItem(QString::number(order.id));
         idItem->setData(Qt::UserRole, order.id);
         idItem->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+        idItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_ordersTable->setItem(row, 0, idItem);
 
         makeItem(1, order.symbol);
@@ -1850,14 +2046,21 @@ void MainWindow::refreshPortfolio(const PortfolioSnapshot &snapshot, const QList
     auto setCurrency = [&](QLabel *label, double value) {
         label->setText(locale.toCurrencyString(value));
     };
-    auto applyPnLStyle = [](QLabel *label, double value) {
+    auto applyPnLTone = [](QLabel *label, double value) {
+        if (!label)
+            return;
+
         if (value > 0.0) {
-            label->setStyleSheet("color: #12d980;");
+            label->setProperty("pnl", "pos");
         } else if (value < 0.0) {
-            label->setStyleSheet("color: #ff6476;");
+            label->setProperty("pnl", "neg");
         } else {
-            label->setStyleSheet("");
+            label->setProperty("pnl", QVariant());
         }
+
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+        label->update();
     };
 
     setCurrency(m_balanceLabel, snapshot.accountBalance);
@@ -1868,13 +2071,9 @@ void MainWindow::refreshPortfolio(const PortfolioSnapshot &snapshot, const QList
     setCurrency(m_orderMarginLabel, snapshot.orderMargin);
     setCurrency(m_availableFundsLabel, snapshot.availableFunds);
 
-    applyPnLStyle(m_realizedLabel, snapshot.realizedPnL);
-    applyPnLStyle(m_unrealizedLabel, snapshot.unrealizedPnL);
-    if (snapshot.availableFunds < 0.0) {
-        m_availableFundsLabel->setStyleSheet("color: #ff6476;");
-    } else {
-        m_availableFundsLabel->setStyleSheet("");
-    }
+    applyPnLTone(m_realizedLabel, snapshot.realizedPnL);
+    applyPnLTone(m_unrealizedLabel, snapshot.unrealizedPnL);
+    applyPnLTone(m_availableFundsLabel, snapshot.availableFunds < 0.0 ? -1.0 : 0.0);
 
     m_positionsTable->setRowCount(positions.size());
     int row = 0;
@@ -1892,6 +2091,8 @@ void MainWindow::refreshPortfolio(const PortfolioSnapshot &snapshot, const QList
         auto setItem = [&](int column, const QString &text) {
             auto *item = new QTableWidgetItem(text);
             item->setFlags(Qt::ItemIsEnabled);
+            item->setTextAlignment((column >= 1) ? (Qt::AlignRight | Qt::AlignVCenter)
+                                                 : (Qt::AlignLeft | Qt::AlignVCenter));
             m_positionsTable->setItem(row, column, item);
         };
         setItem(0, pos.symbol);
@@ -1921,6 +2122,12 @@ void MainWindow::loadStateFromStorage()
         feedIndex = settings.value("feedMode").toInt(feedIndex);
         intervalPreference = settings.value("interval").toString(intervalPreference);
         historyPreference = settings.value("historyDepth").toInt(historyPreference);
+        const QString themePref = settings.value("theme").toString();
+        if (themePref.compare(QStringLiteral("light"), Qt::CaseInsensitive) == 0) {
+            m_theme = Theme::Light;
+        } else if (themePref.compare(QStringLiteral("dark"), Qt::CaseInsensitive) == 0) {
+            m_theme = Theme::Dark;
+        }
     } else {
         m_watchlist = {"BTCUSDT", "ETHUSDT", "AAPL", "MSFT", "TSLA", "EURUSD"};
     }
@@ -1957,6 +2164,7 @@ void MainWindow::loadStateFromStorage()
     onFeedModeChanged(feedIndex);
 
     populateWatchlist(symbolPreference.toUpper());
+    applyTheme(m_theme);
 }
 
 void MainWindow::populateWatchlist(const QString &selectSymbol)
@@ -1998,5 +2206,6 @@ void MainWindow::persistSettings()
     settings.insert("feedMode", m_feedSelector->currentIndex());
     settings.insert("interval", selectedIntervalCode());
     settings.insert("historyDepth", selectedHistoryDepth());
+    settings.insert("theme", m_theme == Theme::Light ? QStringLiteral("light") : QStringLiteral("dark"));
     m_chartController->saveSettings(settings);
 }

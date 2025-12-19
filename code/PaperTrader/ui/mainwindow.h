@@ -64,6 +64,8 @@ private slots:
     void handleBacktestFinished(const BacktestResult &result);
 
 private:
+    enum class StatusTone { Neutral, Info, Success, Warning, Error };
+
     ChartWidget *m_chart;
 
     // Toolbar widgets
@@ -177,7 +179,7 @@ private:
     void updateToggleButtonState(QToolButton *button, bool active);
     QString errorCodeToMessage(const QString &code) const;
     void applyTheme(Theme theme);
-    QString styleSheetForTheme(Theme theme) const;
+    void setStatus(StatusTone tone, const QString &text);
     void updateSymbolPlaceholder(MarketDataProvider::FeedMode mode);
     QString defaultSymbolForMode(MarketDataProvider::FeedMode mode) const;
     void buildBacktestPanel(QWidget *panel);

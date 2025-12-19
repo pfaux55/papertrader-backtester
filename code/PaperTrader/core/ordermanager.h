@@ -10,7 +10,7 @@ class PortfolioManager;
 class OrderManager : public QObject {
     Q_OBJECT
 public:
-    enum class OrderType { Market, Limit };
+    enum class OrderType { Market, Limit, Stop };
 
     struct OrderPlacementResult {
         bool accepted = false;
@@ -51,7 +51,6 @@ signals:
     void orderRejected(const QString &symbol, const QString &errorCode, double rejectedQuantity);
 
 private:
-    QString orderTypeToString(OrderType type) const;
     QString normaliseSymbol(const QString &symbol) const;
 
     int m_nextId = 1;

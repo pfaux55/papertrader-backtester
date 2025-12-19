@@ -23,7 +23,8 @@ SOURCES += \
     ui/chartwidget.cpp \
     ui/controllers/tradingcontroller.cpp \
     ui/controllers/chartcontroller.cpp \
-    ui/controllers/backtestcontroller.cpp
+    ui/controllers/backtestcontroller.cpp \
+    ui/uitheme.cpp
 
 # --- Header files ---
 HEADERS += \
@@ -32,6 +33,7 @@ HEADERS += \
     core/marketdataprovider.h \
     core/chartmanager.h \
     core/ordermanager.h \
+    core/orderfactory.h \
     core/portfoliomanager.h \
     core/storagemanager.h \
     core/backtestmanager.h \
@@ -45,7 +47,8 @@ HEADERS += \
     ui/chartwidget.h \
     ui/controllers/tradingcontroller.h \
     ui/controllers/chartcontroller.h \
-    ui/controllers/backtestcontroller.h
+    ui/controllers/backtestcontroller.h \
+    ui/uitheme.h
 
 # --- UI / Resources (enable once created) ---
 # FORMS += ui/mainwindow.ui

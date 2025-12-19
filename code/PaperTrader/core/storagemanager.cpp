@@ -9,9 +9,39 @@
 static const char *kWatchlistFile = "watchlist.json";
 static const char *kSettingsFile  = "settings.json";
 
+StorageManager *StorageManager::s_instance = nullptr;
+
+StorageManager *StorageManager::getInstance()
+{
+    if (s_instance == nullptr) {
+        s_instance = new StorageManager();
+    }
+    return s_instance;
+}
+
+StorageManager *StorageManager::getInstance(const QString &storageRoot)
+{
+    if (s_instance == nullptr) {
+        s_instance = new StorageManager(storageRoot);
+    }
+    return s_instance;
+}
+
 StorageManager::StorageManager(QObject *parent)
+    : StorageManager(QString{}, parent)
+{
+}
+
+StorageManager::StorageManager(const QString &storageRoot, QObject *parent)
     : QObject(parent)
 {
+    if (!storageRoot.trimmed().isEmpty()) {
+        // Allows unit tests to run against a deterministic temporary directory without
+        // writing to the user's real AppData/Home locations.
+        m_storageRoot = QDir::cleanPath(storageRoot);
+        return;
+    }
+
     const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     if (!base.isEmpty()) {
         m_storageRoot = base + "/PaperTrader";

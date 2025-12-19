@@ -14,6 +14,7 @@ public:
     void appendCandle(const Candle &c);
     void clearCandles();
     void setCandles(const QVector<Candle> &candles);
+    void setSymbol(const QString &symbol);
     enum class Theme { Dark, Light };
     void setTheme(Theme theme);
     struct TradeMarker {
@@ -34,10 +35,12 @@ protected:
     void mouseMoveEvent(QMouseEvent *) override;
     void mouseReleaseEvent(QMouseEvent *) override;
     void resizeEvent(QResizeEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
     QVector<Candle> m_candles;
     QVector<TradeMarker> m_markers;
+    QString m_symbol;
     double m_scale = 1.0;
     int m_candleWidth = 6;
     int m_spacing = 2;
@@ -46,8 +49,10 @@ private:
     double m_verticalScale = 1.0;
     double m_verticalPan = 0.0;
     QPoint m_lastMousePos;
+    QPoint m_hoverPos;
     bool m_panning = false;
     bool m_followTail = true;
+    bool m_crosshairActive = false;
     QMargins m_chartMargins{60, 20, 80, 40};
     Theme m_theme = Theme::Dark;
 
@@ -57,6 +62,8 @@ private:
     void clampView();
     bool latestVisible() const;
     QRect chartRect() const;
+    int indexAtX(int x, const QRect &area) const;
+    double yToPrice(int y, double minPrice, const QRect &area, double yScale, double yOffset) const;
     void drawCandles(QPainter &p, const QRect &area,
                      int startIdx, int endIdx,
                      double minPrice, double maxPrice,
@@ -65,6 +72,11 @@ private:
                          int startIdx, int endIdx,
                          double minPrice, double maxPrice,
                          double yScale, double yOffset);
+    void drawLastPrice(QPainter &p, const QRect &area,
+                       double minPrice, double yScale, double yOffset) const;
+    void drawCrosshair(QPainter &p, const QRect &area,
+                       int startIdx, int endIdx,
+                       double minPrice, double yScale, double yOffset) const;
     void drawTradeMarkers(QPainter &p, const QRect &area,
                           int startIdx, int endIdx,
                           double minPrice, double yScale,

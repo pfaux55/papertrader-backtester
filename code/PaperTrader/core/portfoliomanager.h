@@ -28,11 +28,13 @@ public:
     double realizedPnL() const { return m_realizedPnL; }
     PortfolioSnapshot snapshot() const;
 
-    OrderValidationResult validateOrder(bool isMarket,
-                                        const QString &symbol,
-                                        const QString &side,
-                                        double quantity,
-                                        double price) const;
+    // `virtual` to enable GoogleMock-based unit tests of core classes that depend on
+    // PortfolioManager (e.g., OrderManager) without changing production behavior.
+    virtual OrderValidationResult validateOrder(bool isMarket,
+                                                const QString &symbol,
+                                                const QString &side,
+                                                double quantity,
+                                                double price) const;
     double estimateFee(double price, double quantity) const;
     void reset(double startingCash = 100000.0);
 

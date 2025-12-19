@@ -3,19 +3,34 @@
 #include <QDateTime>
 #include <algorithm>
 
+#include "orderfactory.h"
 #include "portfoliomanager.h"
 
 OrderManager::OrderManager(QObject *parent)
     : QObject(parent) {}
 
-QString OrderManager::orderTypeToString(OrderType type) const
+namespace {
+
+const OrderFactory &factoryFor(OrderManager::OrderType type)
 {
+    static const MarketOrderFactory marketFactory;
+    static const LimitOrderFactory limitFactory;
+    static const StopOrderFactory stopFactory;
+
     switch (type) {
-    case OrderType::Market: return QStringLiteral("Market");
-    case OrderType::Limit:  return QStringLiteral("Limit");
+    case OrderManager::OrderType::Market:
+        return marketFactory;
+    case OrderManager::OrderType::Limit:
+        return limitFactory;
+    case OrderManager::OrderType::Stop:
+        return stopFactory;
     }
-    return QStringLiteral("Unknown");
+
+    // Defensive fallback (should never happen): return a valid factory.
+    return marketFactory;
 }
+
+} // namespace
 
 QString OrderManager::normaliseSymbol(const QString &symbol) const
 {
@@ -28,17 +43,13 @@ Order OrderManager::createOrder(OrderType type,
                                 double quantity,
                                 double price)
 {
-    Order order;
-    order.id = m_nextId++;
-    order.symbol = normaliseSymbol(symbol);
-    order.quantity = quantity;
-    order.requestedQuantity = quantity;
-    order.side = side.trimmed().toUpper();
-    order.type = orderTypeToString(type);
-    order.price = price;
-    order.status = QStringLiteral("Open");
-    order.timestamp = QDateTime::currentDateTimeUtc();
-    return order;
+    const int id = m_nextId++;
+    return factoryFor(type).createOrder(id,
+                                       normaliseSymbol(symbol),
+                                       side.trimmed().toUpper(),
+                                       quantity,
+                                       price,
+                                       QDateTime::currentDateTimeUtc());
 }
 
 OrderManager::OrderPlacementResult OrderManager::placeOrder(OrderType type,
@@ -64,6 +75,13 @@ OrderManager::OrderPlacementResult OrderManager::placeOrder(OrderType type,
     }
 
     const bool isMarket = type == OrderType::Market;
+    const bool requiresPrice = !isMarket;
+    if (requiresPrice && price <= 0.0) {
+        result.errorCode = QStringLiteral("ERR_INVALID_PRICE");
+        emit orderRejected(key, result.errorCode, quantity);
+        return result;
+    }
+
     PortfolioManager::OrderValidationResult validation;
 
     if (m_portfolio) {
@@ -120,6 +138,22 @@ OrderManager::OrderPlacementResult OrderManager::placeOrder(OrderType type,
         emit orderRejected(key, validation.errorCode, result.rejectedQuantity);
     }
 
+    if (type == OrderType::Stop) {
+        const bool isBuy = order.side.compare(QStringLiteral("BUY"), Qt::CaseInsensitive) == 0;
+        const bool isSell = order.side.compare(QStringLiteral("SELL"), Qt::CaseInsensitive) == 0;
+        const double last = m_lastPrices.value(key, 0.0);
+        const double stop = order.price;
+        const bool triggered = (isBuy && last > 0.0 && last >= stop)
+                               || (isSell && last > 0.0 && last <= stop);
+        if (triggered && order.quantity > 0.0) {
+            double fee = 0.0;
+            if (m_portfolio) {
+                fee = m_portfolio->estimateFee(stop, order.quantity);
+            }
+            applyFill(order.id, stop, order.quantity, fee);
+        }
+    }
+
     return result;
 }
 
@@ -155,7 +189,7 @@ void OrderManager::applyFill(int orderId, double price, double quantity, double 
     if (fillQty <= 0.0)
         return;
 
-    const double previouslyFilled = stored.requestedQuantity - stored.quantity;
+    const double previouslyFilled = stored.filledQuantity;
     const double newTotalFilled = previouslyFilled + fillQty;
 
     double averageFill = price;
