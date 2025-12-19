@@ -42,6 +42,12 @@ Fix: select a kit that matches the Qt folder (e.g., MinGW kit → `.../mingw_64`
 Unit tests live in `code/PaperTrader/tests/` and are integrated with qmake + Qt Creator’s **Tests** pane.
 Details + sample output are in `code/PaperTrader/tests/README.md`.
 
+## Backtesting with CSV OHLC
+The backtester can load candles from a local CSV file:
+- UI: switch to **Backtest** → **Data Source: CSV (OHLC)** → select a CSV → **Run Backtest**
+- CSV columns: `timestamp,open,high,low,close,volume` (ISO 8601 timestamps recommended)
+- Included sample file: `code/PaperTrader/sample_data/BTCUSDT_1m_sample_20000.csv` (20,000 x 1‑minute bars)
+
 ## Repo layout
 - `code/PaperTrader/core/` domain/business logic (managers, models, simulation)
 - `code/PaperTrader/ui/` Qt Widgets UI + controllers

@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "executionsimulator.h"
+#include "ohlccsvloader.h"
 #include "ordermanager.h"
 #include "portfoliomanager.h"
 #include "models/position.h"
@@ -38,13 +39,36 @@ BacktestResult BacktestManager::run(const BacktestConfig &inputConfig)
         return result;
 
     BacktestConfig config = inputConfig;
-    ensureDateRangeValid(config);
+    const bool usingCsv = !config.ohlcCsvPath.trimmed().isEmpty();
+    if (!usingCsv) {
+        ensureDateRangeValid(config);
+    }
 
     emit runStarted(config);
 
     resetEngine(config);
 
-    QVector<Candle> candles = generateSeries(config);
+    QVector<Candle> candles;
+    if (usingCsv) {
+        OhlcCsvLoader loader;
+        const auto loaded = loader.load(config.ohlcCsvPath,
+                                        config.symbol,
+                                        config.startDate,
+                                        config.endDate);
+        candles = loaded.candles;
+    } else {
+        candles = generateSeries(config);
+    }
+
+    if (candles.isEmpty()) {
+        result.config = config;
+        result.initialCapital = config.initialCapital;
+        result.finalSnapshot = m_portfolioManager->snapshot();
+        result.finalEquity = result.finalSnapshot.equity;
+        result.netPnl = result.finalEquity - result.initialCapital;
+        emit runFinished(result);
+        return result;
+    }
     StrategyState strategy;
     m_equityCurve.clear();
     recordEquity(config.initialCapital);

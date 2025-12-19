@@ -2,6 +2,10 @@
 #include <QObject>
 #include <QStringList>
 #include <QJsonObject>
+#include <QList>
+
+#include "models/order.h"
+#include "models/position.h"
 
 class StorageManager : public QObject {
     Q_OBJECT
@@ -19,6 +23,18 @@ public:
 
     QJsonObject loadSettings() const;
     bool saveSettings(const QJsonObject &settings);
+
+    struct PortfolioData {
+        double cash = 0.0;
+        double realizedPnL = 0.0;
+        QList<Position> positions;
+    };
+
+    bool loadPortfolio(PortfolioData &out) const;
+    bool savePortfolio(const PortfolioData &data);
+
+    QList<Order> loadOrders() const;
+    bool saveOrders(const QList<Order> &orders);
 
     QString storageRoot() const { return m_storageRoot; }
 

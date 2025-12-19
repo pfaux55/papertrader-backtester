@@ -173,6 +173,30 @@ bool OrderManager::cancelOrder(int orderId)
     return true;
 }
 
+int OrderManager::cancelAllActiveOrders()
+{
+    int cancelled = 0;
+
+    for (auto it = m_orders.begin(); it != m_orders.end(); ++it) {
+        Order &order = it.value();
+
+        const bool isFilled = order.status.compare(QStringLiteral("Filled"), Qt::CaseInsensitive) == 0;
+        const bool isCancelled = order.status.compare(QStringLiteral("Cancelled"), Qt::CaseInsensitive) == 0;
+        const bool isActive = !isFilled && !isCancelled && order.quantity > 0.0;
+        if (!isActive)
+            continue;
+
+        order.status = QStringLiteral("Cancelled");
+        ++cancelled;
+    }
+
+    if (cancelled > 0) {
+        emit ordersChanged(m_orders.values());
+    }
+
+    return cancelled;
+}
+
 void OrderManager::applyFill(int orderId, double price, double quantity, double fee)
 {
     if (!m_orders.contains(orderId) || quantity <= 0.0)
@@ -224,6 +248,31 @@ void OrderManager::applyFill(int orderId, double price, double quantity, double 
 void OrderManager::setLastPrice(const QString &symbol, double price)
 {
     m_lastPrices.insert(normaliseSymbol(symbol), price);
+}
+
+void OrderManager::restoreOrders(const QList<Order> &orders)
+{
+    m_orders.clear();
+
+    int maxId = 0;
+    for (const Order &order : orders) {
+        if (order.id <= 0)
+            continue;
+        if (m_orders.contains(order.id))
+            continue;
+
+        Order restored = order;
+        restored.symbol = normaliseSymbol(restored.symbol);
+        restored.side = restored.side.trimmed().toUpper();
+        if (restored.status.trimmed().isEmpty())
+            restored.status = QStringLiteral("Open");
+
+        m_orders.insert(restored.id, restored);
+        maxId = std::max(maxId, restored.id);
+    }
+
+    m_nextId = maxId > 0 ? maxId + 1 : 1;
+    emit ordersChanged(m_orders.values());
 }
 
 void OrderManager::setPortfolioManager(PortfolioManager *manager)

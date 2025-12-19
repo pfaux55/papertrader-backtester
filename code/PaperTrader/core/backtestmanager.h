@@ -34,6 +34,7 @@ struct BacktestConfig {
     QString symbol;
     MarketDataProvider::FeedMode feedMode = MarketDataProvider::FeedMode::Synthetic;
     QString interval;      // "1m", "5m", etc (reuses toolbar)
+    QString ohlcCsvPath;   // Optional: load candles from CSV instead of generating a series.
     QDate startDate;
     QDate endDate;
     double initialCapital = 100000.0;

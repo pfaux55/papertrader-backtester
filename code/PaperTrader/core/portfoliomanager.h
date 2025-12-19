@@ -37,6 +37,7 @@ public:
                                                 double price) const;
     double estimateFee(double price, double quantity) const;
     void reset(double startingCash = 100000.0);
+    void restoreState(double cash, double realizedPnL, const QList<Position> &positions);
 
 public slots:
     void onCandle(const Candle &c);

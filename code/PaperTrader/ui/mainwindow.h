@@ -61,6 +61,7 @@ private slots:
     void onModeChanged(bool backtestMode);
     void onRunBacktest();
     void onResetBacktest();
+    void onResetAccount();
     void handleBacktestFinished(const BacktestResult &result);
 
 private:
@@ -108,6 +109,7 @@ private:
     QTableWidget *m_positionsTable;
     QToolButton  *m_portfolioToggleButton;
     QWidget      *m_portfolioContent;
+    QPushButton  *m_resetAccountButton = nullptr;
 
     QDoubleValidator *m_qtyValidator;
     QDoubleValidator *m_priceValidator;
@@ -201,6 +203,8 @@ private:
     QComboBox   *m_btStrategyCombo = nullptr;
     QSpinBox    *m_btFastSpin = nullptr;
     QSpinBox    *m_btSlowSpin = nullptr;
+    QLineEdit   *m_btCsvPathEdit = nullptr;
+    QPushButton *m_btBrowseCsvButton = nullptr;
     QPushButton *m_btRunButton = nullptr;
     QPushButton *m_btResetButton = nullptr;
     QLabel      *m_btInitialValueLabel = nullptr;
