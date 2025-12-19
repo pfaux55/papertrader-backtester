@@ -25,12 +25,12 @@ In Qt Creator, opening `PaperTraderWithTests.pro` will show multiple “projects
 
 ## Build & run (Qt Creator / qmake)
 **Prereqs**
-- Qt **6.9.x** Desktop kit (use one toolchain end-to-end: **MinGW** _or_ **MSVC**, do not mix)
+- Qt **6.9.3** Desktop kit (use one toolchain end-to-end: **MinGW** _or_ **MSVC**, do not mix)
 - Qt modules: `Core`, `Gui`, `Widgets`, `Network`, `WebSockets`
 
 **Steps**
 1. Open one of the `.pro` files above.
-2. Select a matching kit (example: **Desktop Qt 6.9.x MinGW 64-bit**).
+2. Select a matching kit (example: **Desktop Qt 6.9.3 MinGW 64-bit**).
 3. `Build > Clean All`, then `Build > Run qmake`, then `Build`.
 4. Run `PaperTrader` (app) or `papertrader_tests` (tests).
 
