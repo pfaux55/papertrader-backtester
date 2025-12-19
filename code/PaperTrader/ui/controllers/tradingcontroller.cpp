@@ -68,7 +68,7 @@ void TradingController::resetAccount(double startingCash)
         startingCash = 100000.0;
 
     if (m_orderManager)
-        m_orderManager->cancelAllActiveOrders();
+        m_orderManager->reset(); // Clear order history + active orders
     if (m_portfolioManager)
         m_portfolioManager->reset(startingCash);
 }

@@ -814,7 +814,7 @@ void MainWindow::buildPortfolioPanel(QFrame *panel)
     header->addStretch(1);
     m_resetAccountButton = new QPushButton(tr("Reset Account"), panel);
     m_resetAccountButton->setProperty("accent", "neutral");
-    m_resetAccountButton->setToolTip(tr("Cancel open orders and reset the portfolio to the default starting cash."));
+    m_resetAccountButton->setToolTip(tr("Clear all orders and reset the portfolio to the default starting cash."));
     header->addWidget(m_resetAccountButton);
     layout->addLayout(header);
 
@@ -1685,7 +1685,7 @@ void MainWindow::onResetAccount()
     const auto response = QMessageBox::question(
         this,
         tr("Reset account"),
-        tr("This will cancel all open orders and reset the portfolio to $100,000.\n\nContinue?"),
+        tr("This will clear all orders and reset the portfolio to $100,000.\n\nContinue?"),
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
     if (response != QMessageBox::Yes)
