@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "core/papertraderapp.h"
+#include "core/backtestreportexporter.h"
 #include "uitheme.h"
 
 #include <QApplication>
@@ -774,8 +775,12 @@ void MainWindow::buildBacktestPanel(QWidget *panel)
     m_btRunButton->setProperty("accent", "buy");
     m_btResetButton = new QPushButton(tr("Reset"), panel);
     m_btResetButton->setProperty("accent", "neutral");
+    m_btExportButton = new QPushButton(tr("Export"), panel);
+    m_btExportButton->setProperty("accent", "neutral");
+    m_btExportButton->setEnabled(false);
     actionRow->addWidget(m_btRunButton);
     actionRow->addWidget(m_btResetButton);
+    actionRow->addWidget(m_btExportButton);
     layout->addLayout(actionRow);
 
     QLabel *tradesHeader = new QLabel(tr("Completed Trades"), panel);
@@ -1122,6 +1127,8 @@ void MainWindow::setupConnections()
         connect(m_btRunButton, &QPushButton::clicked, this, &MainWindow::onRunBacktest);
     if (m_btResetButton)
         connect(m_btResetButton, &QPushButton::clicked, this, &MainWindow::onResetBacktest);
+    if (m_btExportButton)
+        connect(m_btExportButton, &QPushButton::clicked, this, &MainWindow::onExportBacktestReport);
 
     auto syncBacktestCsvInputs = [this]() {
         if (!m_btCsvPathEdit)
@@ -1612,6 +1619,55 @@ void MainWindow::onResetBacktest()
         m_chart->clearCandles();
 }
 
+void MainWindow::onExportBacktestReport()
+{
+    if (!m_backtestController)
+        return;
+
+    const BacktestResult result = m_backtestController->lastResult();
+    if (result.candles.isEmpty()) {
+        setStatus(StatusTone::Warning, tr("Run a backtest first"));
+        return;
+    }
+
+    const QString symbol = result.config.symbol.trimmed().isEmpty()
+                               ? QStringLiteral("backtest")
+                               : result.config.symbol.trimmed().toUpper();
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmss"));
+    const QString defaultName = symbol + QStringLiteral("_backtest_") + stamp;
+    const QString defaultPath = QDir::home().absoluteFilePath(defaultName + QStringLiteral(".json"));
+
+    QString selectedFilter;
+    QString path = QFileDialog::getSaveFileName(
+        this,
+        tr("Export Backtest Results"),
+        defaultPath,
+        tr("JSON (*.json);;CSV (*.csv)"),
+        &selectedFilter);
+    if (path.isEmpty())
+        return;
+
+    const bool wantsJson = path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)
+                           || selectedFilter.contains(QStringLiteral("JSON"), Qt::CaseInsensitive);
+    const bool wantsCsv = path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive)
+                          || selectedFilter.contains(QStringLiteral("CSV"), Qt::CaseInsensitive);
+
+    if (wantsJson && !path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+        path += QStringLiteral(".json");
+    if (wantsCsv && !path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive))
+        path += QStringLiteral(".csv");
+
+    BacktestReportExporter exporter;
+    const auto exportResult = wantsJson ? exporter.exportJson(result, path)
+                                        : exporter.exportCsv(result, path);
+    if (!exportResult.ok) {
+        setStatus(StatusTone::Error, tr("Export failed: %1").arg(exportResult.error));
+        return;
+    }
+
+    setStatus(StatusTone::Success, tr("Exported: %1").arg(QFileInfo(exportResult.writtenPath).fileName()));
+}
+
 void MainWindow::handleBacktestFinished(const BacktestResult &result)
 {
     showBacktestResult(result);
@@ -1747,6 +1803,8 @@ void MainWindow::showBacktestResult(const BacktestResult &result)
         m_portfolioStack->setCurrentWidget(m_backtestSummaryWidget);
 
     if (result.candles.isEmpty()) {
+        if (m_btExportButton)
+            m_btExportButton->setEnabled(false);
         if (m_chart) {
             m_chart->setSymbol(result.config.symbol.toUpper());
             m_chart->clearCandles();
@@ -1755,6 +1813,9 @@ void MainWindow::showBacktestResult(const BacktestResult &result)
         setStatus(StatusTone::Error, tr("Backtest failed (no data)"));
         return;
     }
+
+    if (m_btExportButton)
+        m_btExportButton->setEnabled(true);
 
     QLocale locale;
     if (m_btInitialValueLabel)
@@ -1829,6 +1890,8 @@ void MainWindow::clearBacktestUi()
         m_tradesTable->setRowCount(0);
     if (m_chart)
         m_chart->setTradeMarkers({});
+    if (m_btExportButton)
+        m_btExportButton->setEnabled(false);
 }
 
 QVector<ChartWidget::TradeMarker> MainWindow::markersForTrades(const QVector<Candle> &candles,

@@ -61,6 +61,7 @@ private slots:
     void onModeChanged(bool backtestMode);
     void onRunBacktest();
     void onResetBacktest();
+    void onExportBacktestReport();
     void onResetAccount();
     void handleBacktestFinished(const BacktestResult &result);
 
@@ -207,6 +208,7 @@ private:
     QPushButton *m_btBrowseCsvButton = nullptr;
     QPushButton *m_btRunButton = nullptr;
     QPushButton *m_btResetButton = nullptr;
+    QPushButton *m_btExportButton = nullptr;
     QLabel      *m_btInitialValueLabel = nullptr;
     QLabel      *m_btFinalEquityLabel = nullptr;
     QLabel      *m_btNetPnlLabel = nullptr;
