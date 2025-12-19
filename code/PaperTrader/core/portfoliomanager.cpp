@@ -18,6 +18,51 @@ void PortfolioManager::reset(double startingCash)
     emitSnapshot();
 }
 
+void PortfolioManager::restoreState(double cash, double realizedPnL, const QList<Position> &positions)
+{
+    m_cash = cash;
+    if (m_cash < 0.0 && m_cash > -1e-8)
+        m_cash = 0.0;
+
+    m_realizedPnL = realizedPnL;
+
+    m_positions.clear();
+    m_lastPrices.clear();
+    m_openOrders.clear();
+    m_orderMargin = 0.0;
+
+    for (const Position &p : positions) {
+        const QString symbol = p.symbol.trimmed().toUpper();
+        if (symbol.isEmpty())
+            continue;
+
+        if (qFuzzyIsNull(p.qty))
+            continue;
+
+        Position restored = p;
+        restored.symbol = symbol;
+
+        if (restored.lastPrice <= 0.0)
+            restored.lastPrice = restored.avgPx > 0.0 ? restored.avgPx : 0.0;
+
+        const double last = restored.lastPrice;
+        if (restored.qty > 0.0) {
+            restored.unrealizedPnL = restored.qty * (last - restored.avgPx);
+        } else if (restored.qty < 0.0) {
+            restored.unrealizedPnL = std::abs(restored.qty) * (restored.avgPx - last);
+        } else {
+            restored.unrealizedPnL = 0.0;
+            restored.shortCollateral = 0.0;
+        }
+
+        m_positions.insert(symbol, restored);
+        if (last > 0.0)
+            m_lastPrices.insert(symbol, last);
+    }
+
+    emitSnapshot();
+}
+
 double PortfolioManager::totalUnrealizedPnL() const
 {
     double total = 0.0;

@@ -35,9 +35,12 @@ public:
                                     double price = 0.0);
 
     bool cancelOrder(int orderId);
+    int cancelAllActiveOrders();
     void applyFill(int orderId, double price, double quantity, double fee = 0.0);
 
     QList<Order> orders() const { return m_orders.values(); }
+
+    void restoreOrders(const QList<Order> &orders);
 
     void setLastPrice(const QString &symbol, double price);
     void setPortfolioManager(PortfolioManager *manager);

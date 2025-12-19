@@ -62,6 +62,17 @@ void TradingController::onQuoteUpdated(const Quote &quote)
         m_portfolioManager->updateFromQuote(quote);
 }
 
+void TradingController::resetAccount(double startingCash)
+{
+    if (startingCash <= 0.0)
+        startingCash = 100000.0;
+
+    if (m_orderManager)
+        m_orderManager->cancelAllActiveOrders();
+    if (m_portfolioManager)
+        m_portfolioManager->reset(startingCash);
+}
+
 void TradingController::bindOrderManager(OrderManager *manager)
 {
     if (manager == m_orderManager)

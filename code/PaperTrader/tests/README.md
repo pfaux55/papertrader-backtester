@@ -35,7 +35,7 @@ From a Qt 6 build directory:
 
 ```
 $ ./papertrader_tests
-[==========] Running 24 tests from 9 test suites.
-[  PASSED  ] 24 tests.
+[==========] Running 35 tests from 13 test suites.
+[  PASSED  ] 35 tests.
 ```
 

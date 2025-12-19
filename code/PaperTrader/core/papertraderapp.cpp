@@ -36,6 +36,40 @@ PaperTraderApp::PaperTraderApp(QObject *parent)
                      m_portfolioManager, &PortfolioManager::applyFill);
     QObject::connect(m_orderManager, &OrderManager::ordersChanged,
                      m_portfolioManager, &PortfolioManager::onOrdersUpdated);
+
+    // Restore portfolio first so order-margin calculations (from restored open orders)
+    // correctly account for existing positions.
+    if (m_storageManager && m_portfolioManager) {
+        StorageManager::PortfolioData portfolio;
+        if (m_storageManager->loadPortfolio(portfolio)) {
+            m_portfolioManager->restoreState(portfolio.cash, portfolio.realizedPnL, portfolio.positions);
+        }
+    }
+
+    if (m_storageManager && m_orderManager) {
+        const QList<Order> restored = m_storageManager->loadOrders();
+        if (!restored.isEmpty()) {
+            m_orderManager->restoreOrders(restored);
+        }
+    }
+
+    QObject::connect(m_orderManager, &OrderManager::ordersChanged,
+                     this, [this](const QList<Order> &orders) {
+                         if (m_storageManager) {
+                             m_storageManager->saveOrders(orders);
+                         }
+                     });
+
+    QObject::connect(m_portfolioManager, &PortfolioManager::portfolioChanged,
+                     this, [this](const PortfolioSnapshot &snapshot, const QList<Position> &positions) {
+                         if (m_storageManager) {
+                             StorageManager::PortfolioData portfolio;
+                             portfolio.cash = snapshot.accountBalance;
+                             portfolio.realizedPnL = snapshot.realizedPnL;
+                             portfolio.positions = positions;
+                             m_storageManager->savePortfolio(portfolio);
+                         }
+                     });
 }
 
 void PaperTraderApp::start() {

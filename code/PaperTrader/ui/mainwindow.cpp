@@ -32,6 +32,11 @@
 #include <QDateEdit>
 #include <QSpinBox>
 #include <QTimer>
+#include <QMessageBox>
+#include <QFileDialog>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -74,6 +79,116 @@ const HistoryOption kHistoryOptions[] = {
     {"500 bars", 500},
     {"1000 bars", 1000}
 };
+
+QString sanitizeUserFilePath(QString path)
+{
+    path = path.trimmed();
+    while (path.startsWith(QLatin1Char('"')) || path.startsWith(QLatin1Char('\'')))
+        path.remove(0, 1);
+    while (path.endsWith(QLatin1Char('"')) || path.endsWith(QLatin1Char('\'')))
+        path.chop(1);
+    path = path.trimmed();
+    return QDir::fromNativeSeparators(path);
+}
+
+bool looksLikeCsvHeaderLine(const QString &line)
+{
+    const QString trimmed = line.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    const QString first = trimmed.section(QLatin1Char(','), 0, 0).trimmed().toLower();
+    return first.contains(QStringLiteral("time")) || first.contains(QStringLiteral("date"));
+}
+
+bool parseTimestampDate(const QString &text, QDate &outDate)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+
+    bool numericOk = false;
+    const qint64 numeric = trimmed.toLongLong(&numericOk);
+    QDateTime dt;
+    if (numericOk) {
+        // Heuristic: treat 13-digit values as milliseconds, 10-digit as seconds.
+        if (numeric >= 1000000000000LL) {
+            dt = QDateTime::fromMSecsSinceEpoch(numeric, Qt::UTC);
+        } else {
+            dt = QDateTime::fromSecsSinceEpoch(numeric, Qt::UTC);
+        }
+    } else {
+        dt = QDateTime::fromString(trimmed, Qt::ISODateWithMs);
+        if (!dt.isValid())
+            dt = QDateTime::fromString(trimmed, Qt::ISODate);
+        if (dt.isValid())
+            dt = dt.toUTC();
+
+        if (!dt.isValid()) {
+            dt = QDateTime::fromString(trimmed, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        }
+    }
+
+    if (!dt.isValid())
+        return false;
+
+    outDate = dt.date();
+    return outDate.isValid();
+}
+
+bool parseCsvLineDate(const QString &line, QDate &outDate)
+{
+    const QString trimmed = line.trimmed();
+    if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')))
+        return false;
+    if (looksLikeCsvHeaderLine(trimmed))
+        return false;
+
+    const QString ts = trimmed.section(QLatin1Char(','), 0, 0);
+    return parseTimestampDate(ts, outDate);
+}
+
+bool tryExtractOhlcCsvDateRange(const QString &filePath, QDate &outStart, QDate &outEnd)
+{
+    outStart = QDate();
+    outEnd = QDate();
+
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+
+    // First data row (non-empty, non-comment, non-header).
+    while (!file.atEnd() && !outStart.isValid()) {
+        const QString line = QString::fromUtf8(file.readLine());
+        parseCsvLineDate(line, outStart);
+    }
+    if (!outStart.isValid())
+        return false;
+
+    // Last data row: scan a tail window so we don't read huge files twice.
+    const qint64 size = file.size();
+    const qint64 maxScanBytes = std::min<qint64>(size, 256 * 1024);
+    qint64 scanBytes = std::min<qint64>(maxScanBytes, 16 * 1024);
+    while (scanBytes <= maxScanBytes && !outEnd.isValid()) {
+        const qint64 startPos = std::max<qint64>(0, size - scanBytes);
+        file.seek(startPos);
+        const QByteArray tail = file.read(size - startPos);
+        const QList<QByteArray> lines = tail.split('\n');
+        for (int i = lines.size() - 1; i >= 0; --i) {
+            const QString line = QString::fromUtf8(lines.at(i));
+            if (parseCsvLineDate(line, outEnd))
+                break;
+        }
+        if (startPos == 0)
+            break;
+        scanBytes = std::min<qint64>(maxScanBytes, scanBytes * 2);
+    }
+
+    if (!outEnd.isValid())
+        outEnd = outStart;
+    if (outEnd < outStart)
+        std::swap(outStart, outEnd);
+    return true;
+}
 
 MarketDataProvider::FeedMode feedModeFromIndex(int index)
 {
@@ -600,7 +715,7 @@ void MainWindow::buildBacktestPanel(QWidget *panel)
     form->setVerticalSpacing(6);
 
     m_btDataSourceCombo = new QComboBox(panel);
-    m_btDataSourceCombo->addItems({tr("Synthetic"), tr("Binance"), tr("Stocks")});
+    m_btDataSourceCombo->addItems({tr("Synthetic"), tr("Binance"), tr("Stocks"), tr("CSV (OHLC)")});
     m_btStartDateEdit = new QDateEdit(QDate::currentDate().addDays(-30), panel);
     m_btStartDateEdit->setCalendarPopup(true);
     m_btEndDateEdit = new QDateEdit(QDate::currentDate(), panel);
@@ -624,6 +739,10 @@ void MainWindow::buildBacktestPanel(QWidget *panel)
     m_btFastSpin->setEnabled(false);
     m_btSlowSpin->setEnabled(false);
 
+    m_btCsvPathEdit = new QLineEdit(panel);
+    m_btCsvPathEdit->setPlaceholderText(tr("timestamp,open,high,low,close,volume"));
+    m_btBrowseCsvButton = new QPushButton(tr("Browse"), panel);
+
     form->addWidget(new QLabel(tr("Data Source"), panel), 0, 0);
     form->addWidget(m_btDataSourceCombo, 0, 1);
     form->addWidget(new QLabel(tr("From"), panel), 0, 2);
@@ -642,6 +761,10 @@ void MainWindow::buildBacktestPanel(QWidget *panel)
     form->addWidget(m_btFastSpin, 2, 3);
     form->addWidget(new QLabel(tr("Slow Period"), panel), 2, 4);
     form->addWidget(m_btSlowSpin, 2, 5);
+
+    form->addWidget(new QLabel(tr("OHLC CSV"), panel), 3, 0);
+    form->addWidget(m_btCsvPathEdit, 3, 1, 1, 4);
+    form->addWidget(m_btBrowseCsvButton, 3, 5);
 
     layout->addLayout(form);
 
@@ -683,9 +806,17 @@ void MainWindow::buildPortfolioPanel(QFrame *panel)
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(10);
 
+    QHBoxLayout *header = new QHBoxLayout();
+    header->setContentsMargins(0, 0, 0, 0);
     QLabel *title = new QLabel("Portfolio", panel);
     title->setObjectName("sectionTitle");
-    layout->addWidget(title);
+    header->addWidget(title);
+    header->addStretch(1);
+    m_resetAccountButton = new QPushButton(tr("Reset Account"), panel);
+    m_resetAccountButton->setProperty("accent", "neutral");
+    m_resetAccountButton->setToolTip(tr("Cancel open orders and reset the portfolio to the default starting cash."));
+    header->addWidget(m_resetAccountButton);
+    layout->addLayout(header);
 
     m_portfolioContent = new QWidget(panel);
     QVBoxLayout *contentLayout = new QVBoxLayout(m_portfolioContent);
@@ -981,6 +1112,9 @@ void MainWindow::setupConnections()
             this, &MainWindow::onCancelSelectedOrder);
     connect(m_ordersTable, &QTableWidget::itemSelectionChanged,
             this, &MainWindow::onOrderSelectionChanged);
+    if (m_resetAccountButton)
+        connect(m_resetAccountButton, &QPushButton::clicked,
+                this, &MainWindow::onResetAccount);
 
     connect(m_themeToggle, &QToolButton::toggled,
             this, &MainWindow::onThemeToggled);
@@ -988,6 +1122,53 @@ void MainWindow::setupConnections()
         connect(m_btRunButton, &QPushButton::clicked, this, &MainWindow::onRunBacktest);
     if (m_btResetButton)
         connect(m_btResetButton, &QPushButton::clicked, this, &MainWindow::onResetBacktest);
+
+    auto syncBacktestCsvInputs = [this]() {
+        if (!m_btCsvPathEdit)
+            return;
+
+        const QString sanitized = sanitizeUserFilePath(m_btCsvPathEdit->text());
+        if (sanitized != m_btCsvPathEdit->text())
+            m_btCsvPathEdit->setText(sanitized);
+
+        if (sanitized.isEmpty())
+            return;
+
+        if (m_btDataSourceCombo && m_btDataSourceCombo->currentIndex() != 3)
+            m_btDataSourceCombo->setCurrentIndex(3); // CSV (OHLC)
+
+        const QFileInfo info(sanitized);
+        if (!info.exists() || !info.isFile())
+            return;
+
+        if (!m_btStartDateEdit || !m_btEndDateEdit)
+            return;
+
+        QDate startDate;
+        QDate endDate;
+        if (!tryExtractOhlcCsvDateRange(sanitized, startDate, endDate))
+            return;
+
+        m_btStartDateEdit->setDate(startDate);
+        m_btEndDateEdit->setDate(endDate);
+    };
+    if (m_btBrowseCsvButton) {
+        connect(m_btBrowseCsvButton, &QPushButton::clicked, this, [this, syncBacktestCsvInputs]() {
+            const QString path = QFileDialog::getOpenFileName(
+                this,
+                tr("Select OHLC CSV"),
+                QString(),
+                tr("CSV Files (*.csv);;All Files (*)"));
+            if (!path.isEmpty() && m_btCsvPathEdit) {
+                m_btCsvPathEdit->setText(path);
+                syncBacktestCsvInputs();
+            }
+        });
+    }
+    if (m_btCsvPathEdit) {
+        connect(m_btCsvPathEdit, &QLineEdit::editingFinished,
+                this, [syncBacktestCsvInputs]() { syncBacktestCsvInputs(); });
+    }
     if (m_btStrategyCombo) {
         connect(m_btStrategyCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int index) {
@@ -1402,6 +1583,18 @@ void MainWindow::onRunBacktest()
         applyMode(UIMode::Backtest);
 
     const BacktestConfig config = collectBacktestConfig();
+    const bool csvSelected = m_btDataSourceCombo && (m_btDataSourceCombo->currentIndex() == 3);
+    if (csvSelected) {
+        if (config.ohlcCsvPath.trimmed().isEmpty()) {
+            setStatus(StatusTone::Error, tr("Select a CSV file"));
+            return;
+        }
+        const QFileInfo info(config.ohlcCsvPath);
+        if (!info.exists() || !info.isFile()) {
+            setStatus(StatusTone::Error, tr("CSV file not found"));
+            return;
+        }
+    }
     if (m_btRunButton)
         m_btRunButton->setEnabled(false);
     const BacktestResult result = m_backtestController->runBacktest(config);
@@ -1484,6 +1677,24 @@ void MainWindow::applyMode(UIMode mode)
     updateToolbarState();
 }
 
+void MainWindow::onResetAccount()
+{
+    if (m_mode != UIMode::Trade || !m_tradingController)
+        return;
+
+    const auto response = QMessageBox::question(
+        this,
+        tr("Reset account"),
+        tr("This will cancel all open orders and reset the portfolio to $100,000.\n\nContinue?"),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (response != QMessageBox::Yes)
+        return;
+
+    m_tradingController->resetAccount(100000.0);
+    setStatus(StatusTone::Success, tr("Account reset"));
+}
+
 void MainWindow::updateToolbarState()
 {
     const bool live = (m_mode == UIMode::Trade);
@@ -1496,6 +1707,7 @@ void MainWindow::updateToolbarState()
     setEnabledSafe(m_historySelector);
     setEnabledSafe(m_startButton);
     setEnabledSafe(m_stopButton);
+    setEnabledSafe(m_resetAccountButton);
     if (m_symbolEdit)
         m_symbolEdit->setEnabled(true);
 }
@@ -1503,12 +1715,15 @@ void MainWindow::updateToolbarState()
 BacktestConfig MainWindow::collectBacktestConfig() const
 {
     BacktestConfig config;
-    config.feedMode = dataSourceFromIndex(m_btDataSourceCombo ? m_btDataSourceCombo->currentIndex() : 0);
+    const int dataSourceIndex = m_btDataSourceCombo ? m_btDataSourceCombo->currentIndex() : 0;
+    config.feedMode = dataSourceFromIndex(dataSourceIndex);
     config.interval = selectedIntervalCode();
     config.startDate = m_btStartDateEdit ? m_btStartDateEdit->date() : QDate::currentDate().addDays(-30);
     config.endDate = m_btEndDateEdit ? m_btEndDateEdit->date() : QDate::currentDate();
     config.initialCapital = m_btInitialCapitalEdit ? m_btInitialCapitalEdit->text().toDouble() : 100000.0;
     config.riskPerTradePct = m_btRiskEdit ? m_btRiskEdit->text().toDouble() : 2.0;
+    if (dataSourceIndex == 3 && m_btCsvPathEdit)
+        config.ohlcCsvPath = sanitizeUserFilePath(m_btCsvPathEdit->text());
     const QString symbol = m_symbolEdit ? m_symbolEdit->text().trimmed().toUpper() : QString();
     config.symbol = symbol.isEmpty() ? defaultSymbolForMode(config.feedMode) : symbol;
     if (config.interval.isEmpty())
@@ -1530,6 +1745,16 @@ void MainWindow::showBacktestResult(const BacktestResult &result)
 {
     if (m_portfolioStack && m_backtestSummaryWidget)
         m_portfolioStack->setCurrentWidget(m_backtestSummaryWidget);
+
+    if (result.candles.isEmpty()) {
+        if (m_chart) {
+            m_chart->setSymbol(result.config.symbol.toUpper());
+            m_chart->clearCandles();
+            m_chart->setTradeMarkers({});
+        }
+        setStatus(StatusTone::Error, tr("Backtest failed (no data)"));
+        return;
+    }
 
     QLocale locale;
     if (m_btInitialValueLabel)

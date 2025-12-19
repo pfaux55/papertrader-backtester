@@ -18,6 +18,7 @@ SOURCES += \
     core/ordermanager.cpp \
     core/portfoliomanager.cpp \
     core/storagemanager.cpp \
+    core/ohlccsvloader.cpp \
     core/backtestmanager.cpp \
     ui/mainwindow.cpp \
     ui/chartwidget.cpp \
@@ -36,6 +37,7 @@ HEADERS += \
     core/orderfactory.h \
     core/portfoliomanager.h \
     core/storagemanager.h \
+    core/ohlccsvloader.h \
     core/backtestmanager.h \
     core/models/candle.h \
     core/models/quote.h \

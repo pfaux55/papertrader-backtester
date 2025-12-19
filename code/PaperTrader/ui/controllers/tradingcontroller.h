@@ -30,6 +30,7 @@ public:
 public slots:
     void onLastPriceChanged(const QString &symbol, double price);
     void onQuoteUpdated(const Quote &quote);
+    void resetAccount(double startingCash = 100000.0);
 
 signals:
     void ordersChanged(const QList<Order> &orders);
