@@ -8,6 +8,7 @@
 # Video Walkthrough
 [![Watch the demo](https://img.youtube.com/vi/05BFMm1_cGs/hqdefault.jpg)](https://www.youtube.com/watch?v=05BFMm1_cGs)
 
+'Click the image to be redirected to video.'
 
 # PaperTrader
 Paper trading + backtesting simulator built with **C++20** and **Qt 6** (qmake).
