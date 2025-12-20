@@ -6,7 +6,16 @@
 </p>
 
 # Video Walkthrough
-[LINK](https://youtu.be/05BFMm1_cGs)
+
+<iframe
+  width="560"
+  height="315"
+  src="https://www.youtube.com/embed/05BFMm1_cGs"
+  title="YouTube video player"
+  frameborder="0"
+  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+  allowfullscreen>
+</iframe>
 
 # PaperTrader
 Paper trading + backtesting simulator built with **C++20** and **Qt 6** (qmake).
