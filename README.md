@@ -4,8 +4,9 @@
     alt="PaperTrader (animated header)"
   />
 </p>
+
 # Video Walkthrough
-(LINK)[https://youtu.be/05BFMm1_cGs]
+[LINK](https://youtu.be/05BFMm1_cGs)
 
 # PaperTrader
 Paper trading + backtesting simulator built with **C++20** and **Qt 6** (qmake).
