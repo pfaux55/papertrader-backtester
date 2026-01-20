@@ -2,8 +2,8 @@
 Paper trading + backtesting simulator built with **C++20** and **Qt 6** (qmake).
 
 **Collaborators**
-- Peter Faux (@pfaux55)
-- Shon Haskaj (@shon-haskaj)
+- [Peter Faux](https://www.github.com/pfaux55)
+- [Shon Haskaj](https://www.github.com/shon-haskaj)
 
 ## Quick start
 This repo contains **three** qmake entry points:
